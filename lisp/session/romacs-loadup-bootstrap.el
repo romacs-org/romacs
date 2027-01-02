@@ -78,9 +78,12 @@ Only primitives and subr.el: the chain names it before files.el loads."
 ;; advertised default (xdisp.c starts it as nil).
 (setq resize-mini-windows 'grow-only)
 (load "files.el" nil t t)
+;; What `revert-buffer' reads with, which every VM needs, batch ones too.
+(load "romacs-revert.el" nil t t)
 (load "macroexp.el" nil t t)
 (load "cus-face.el" nil t t)
 (load "faces.el" nil t t)
+(load "operation.el" nil t t)
 (load "loaddefs.el" nil t t)
 (load "button.el" nil t t)
 ;; loadup.el: add-hook is interpreted here, so gv is required now.

@@ -763,6 +763,20 @@ one resume, after what the relaunch runs first."
       (romacs-agent--resume-when-gone session 0)
       (should (= launches 1)))))
 
+(ert-deftest romacs-agent-cwd-relaunch-quit-stopping ()
+  "A quit while a relaunch stops its run ends it as a failed stop does:
+messages stay held, and the chat says how to go on."
+  (let (errors quit)
+    (romacs-agent-cwd-tests--relaunching (lambda (&rest _) (signal 'quit nil))
+      (let ((romacs-agent-event-functions
+             (list (lambda (_ event) (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors))))))
+        (condition-case nil (romacs-agent--relaunch session) (quit (setq quit t))))
+      (should (equal (list :quit quit :token (gethash session romacs-agent--relaunching)
+                           :held (and (romacs-agent--held-p session) t) :errors errors)
+                     '(:quit t :token nil :held t
+                       :errors ("Its harness did not stop for the relaunch: stop it, then resume it"))))
+      (delete-process (romacs-agent-connection session)))))
+
 ;;; The note across a restart
 
 (ert-deftest romacs-agent-cwd-note-replayed ()

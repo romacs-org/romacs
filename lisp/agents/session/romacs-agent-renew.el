@@ -604,14 +604,15 @@ to (:clear) to clear (`romacs-agent-clear-soon').")
 
 (defun romacs-agent-renew-soon (session &optional why)
   "Renew SESSION now when it is idle, else once its running turn ends.
-Return `now' or `soon'."
+Return `now', `soon', or `clear' if a pending clear takes precedence."
   (unless (romacs-agent--harness-get session :renew)
     (user-error "%s cannot renew a conversation" (romacs-agent--harness-get session :display)))
   (romacs-agent-renew--check-obstacle session)
   (if (condition-case nil (progn (romacs-agent-renew--check session) t) (user-error nil))
       (progn (romacs-agent-renew session why) 'now)
-    (puthash session (or why "asked") romacs-agent-renew--wanted)
-    'soon))
+    (pcase (car-safe (gethash session romacs-agent-renew--wanted))
+      (:clear 'clear) (:switch 'soon)
+      (_ (puthash session (or why "asked") romacs-agent-renew--wanted) 'soon))))
 
 (defun romacs-agent-switch-harness-soon (session provider &optional model effort next then)
   "Switch SESSION to PROVIDER, another harness, on MODEL at EFFORT, told

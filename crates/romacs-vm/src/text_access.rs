@@ -435,6 +435,15 @@ impl<'a> TextMut<'a> {
             Self::Unibyte(b) => b.overwrite(r, replacement),
         }
     }
+    /// Overwrite byte range R in place with a prebuilt piece of the same byte
+    /// length and precomputed tree-sitter CHARGE: point, markers and text
+    /// properties stay put.
+    pub(crate) fn overwrite_piece(&mut self, r: Range<ByteOffset>, piece: romacs_store::Piece, charge: usize) -> Result<()> {
+        match self {
+            Self::Multibyte(b) => b.overwrite_piece(r, piece, charge),
+            Self::Unibyte(b) => b.overwrite_piece(r, piece),
+        }
+    }
     /// Overwrite byte range R in place where characters move (e.g. transpose-regions).
     pub(crate) fn overwrite_moving(&mut self, r: Range<ByteOffset>, replacement: &[u8]) -> Result<()> {
         match self {

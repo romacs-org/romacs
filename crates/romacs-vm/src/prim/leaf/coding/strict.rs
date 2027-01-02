@@ -1,5 +1,5 @@
 //! Encoding for a file, which keeps the text it is given or is not written.
-use super::{CHUNK, Conversion, Fault, Leaf, Pass, R, StringCoding};
+use super::{CHUNK, Conversion, EncodeFrom, Fault, Leaf, Pass, R, StringCoding};
 use crate::lstring::{BYTE8_OFFSET, MAX_5_BYTE_CHAR, OwnedStr};
 use crate::quit::NativeStop;
 
@@ -34,18 +34,18 @@ fn refusal(c: u32, coding: &str) -> String {
 
 impl Leaf<'_> {
     /// SOURCE as SYSTEM writes it, or the error `refusal` words.
-    pub(in crate::prim::leaf) fn encode_for_file(&mut self, system: StringCoding, source: OwnedStr) -> R<Vec<u8>> {
+    pub(in crate::prim::leaf) fn encode_for_file(&mut self, system: StringCoding, source: OwnedStr, from: EncodeFrom) -> R<Vec<u8>> {
         if self.coding_ascii_copy(system, source.bytes(), true)? { return Ok(source.bytes); }
         let stop = if source.bytes.len() > CHUNK { self.native_stop() } else { NativeStop::never() };
-        self.encode_or_refuse(system, &source, stop)
+        self.encode_or_refuse(system, &source, from, stop)
     }
 
     /// A pass that STOP ends, and no quit follows, runs again to its end.
-    fn encode_or_refuse(&mut self, system: StringCoding, source: &OwnedStr, stop: NativeStop) -> R<Vec<u8>> {
+    fn encode_or_refuse(&mut self, system: StringCoding, source: &OwnedStr, from: EncodeFrom, stop: NativeStop) -> R<Vec<u8>> {
         let mut pass = Pass::new(stop);
         pass.unencodable = Unencodable::Refuse(self.symbol_name(system.name)?);
         loop {
-            match self.coding_convert(system, source.view(), true, &mut pass)? {
+            match self.coding_convert(system, source.view(), Some(from), &mut pass)? {
                 Conversion::Stopped => {
                     self.native_poll()?;
                     pass = Pass { unencodable: pass.unencodable, ..Pass::new(NativeStop::never()) };
@@ -72,12 +72,13 @@ fn a_pass_that_runs_again_still_refuses() -> crate::Result<()> {
     let text = "a".repeat(2 * CHUNK) + "α";
     let source = OwnedStr { chars: 2 * CHUNK + 1, bytes: text.into_bytes(), multibyte: true };
     let mut cx = Leaf::new(&mut vm);
+    let from = EncodeFrom::String(cx.make_string(source.bytes.clone(), true));
     let name = cx.intern("strict-ascii");
     let Ok(system) = cx.string_coding(name, Value::NIL) else { panic!("strict-ascii is defined") };
     assert!(matches!(
-        cx.coding_convert(system, source.view(), true, &mut Pass::new(stop.clone())),
+        cx.coding_convert(system, source.view(), Some(from), &mut Pass::new(stop.clone())),
         Ok(Conversion::Stopped)
     ), "the press stops the first pass");
-    assert!(matches!(cx.encode_or_refuse(system, &source, stop), Err(Fault::Error(why)) if why.contains("U+03B1")));
+    assert!(matches!(cx.encode_or_refuse(system, &source, from, stop), Err(Fault::Error(why)) if why.contains("U+03B1")));
     Ok(())
 }

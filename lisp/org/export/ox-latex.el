@@ -4590,9 +4590,9 @@ log files (as specified by `org-latex-logfiles-extensions') are deleted."
             (directory-files
              (or (file-name-directory outfile) default-directory)
              t
-             (concat (regexp-quote (file-name-base outfile))
+             (concat "\\`" (regexp-quote (file-name-base outfile))
                      "\\(?:\\.[0-9]+\\)?\\."
-                     (regexp-opt org-latex-logfiles-extensions))
+                     (regexp-opt org-latex-logfiles-extensions) "\\'")
              t)))
     (let ((warnings (org-latex--collect-warnings log-buf)))
       (funcall

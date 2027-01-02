@@ -281,42 +281,43 @@ Return nil if there is no name or if NODE is not a defun node."
   "Major mode for editing Html, powered by tree-sitter."
   :group 'html
 
-  (unless (treesit-ensure-installed 'html)
-    (error "Tree-sitter for HTML isn't available"))
+  (when (treesit-ready-p nil)
+    (unless (treesit-ensure-installed 'html)
+      (error "Tree-sitter for HTML isn't available"))
 
-  (setq treesit-primary-parser (treesit-parser-create 'html))
+    (setq treesit-primary-parser (treesit-parser-create 'html))
 
-  ;; Indent.
-  (add-hook 'electric-indent-functions #'html-ts-mode--electric-indent nil t)
-  (setq-local treesit-simple-indent-rules html-ts-mode--indent-rules)
+    ;; Indent.
+    (add-hook 'electric-indent-functions #'html-ts-mode--electric-indent nil t)
+    (setq-local treesit-simple-indent-rules html-ts-mode--indent-rules)
 
-  ;; Navigation.
-  (setq-local treesit-defun-type-regexp html-ts-mode--treesit-defun-type-regexp)
+    ;; Navigation.
+    (setq-local treesit-defun-type-regexp html-ts-mode--treesit-defun-type-regexp)
 
-  (setq-local treesit-defun-name-function #'html-ts-mode--defun-name)
+    (setq-local treesit-defun-name-function #'html-ts-mode--defun-name)
 
-  (setq-local treesit-thing-settings html-ts-mode--treesit-things-settings)
+    (setq-local treesit-thing-settings html-ts-mode--treesit-things-settings)
 
-  ;; Font-lock.
-  (setq-local treesit-font-lock-settings html-ts-mode--font-lock-settings)
-  (setq-local treesit-font-lock-feature-list html-ts-mode--treesit-font-lock-feature-list)
+    ;; Font-lock.
+    (setq-local treesit-font-lock-settings html-ts-mode--font-lock-settings)
+    (setq-local treesit-font-lock-feature-list html-ts-mode--treesit-font-lock-feature-list)
 
-  ;; Imenu.
-  (setq-local treesit-simple-imenu-settings html-ts-mode--treesit-simple-imenu-settings)
+    ;; Imenu.
+    (setq-local treesit-simple-imenu-settings html-ts-mode--treesit-simple-imenu-settings)
 
-  ;; Outline minor mode.
-  (setq-local treesit-outline-predicate #'html-ts-mode--outline-predicate)
-  ;; `html-ts-mode' inherits from `html-mode' that sets
-  ;; regexp-based outline variables.  So need to restore
-  ;; the default values of outline variables to be able
-  ;; to use `treesit-outline-predicate' above.
-  (kill-local-variable 'outline-regexp)
-  (kill-local-variable 'outline-heading-end-regexp)
-  (kill-local-variable 'outline-level)
+    ;; Outline minor mode.
+    (setq-local treesit-outline-predicate #'html-ts-mode--outline-predicate)
+    ;; `html-ts-mode' inherits from `html-mode' that sets
+    ;; regexp-based outline variables.  So need to restore
+    ;; the default values of outline variables to be able
+    ;; to use `treesit-outline-predicate' above.
+    (kill-local-variable 'outline-regexp)
+    (kill-local-variable 'outline-heading-end-regexp)
+    (kill-local-variable 'outline-level)
 
-  (html-ts-mode--setup)
+    (html-ts-mode--setup)
 
-  (setq-local show-paren-data-function #'html-ts-mode--show-paren-data))
+    (setq-local show-paren-data-function #'html-ts-mode--show-paren-data)))
 
 (derived-mode-add-parents 'html-ts-mode '(html-mode))
 

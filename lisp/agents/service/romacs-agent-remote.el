@@ -84,15 +84,14 @@ END where the chat began when they were asked for.")
         (dolist (event (romacs-agent-wire-decode-unit (gethash "events" unit)))
           (when source (romacs-agent-ui-track-workers session event))
           (if (eq source 'live) (romacs-agent-log--draw-live session event) (romacs-agent-log-draw session event))))
-      (setq romacs-agent-log--seq (max romacs-agent-log--seq seq)))))
+      (romacs-agent-log--advance seq))))
 
 (defun romacs-agent-remote--drawn (session units from)
   "Draw SESSION afresh: UNITS, beginning at seq FROM (nil, its start)."
   (romacs-agent-log--clear)
   (romacs-agent-ui-reset-workers session)
-  (setq romacs-agent-log--from from romacs-agent-remote--earlier nil romacs-agent-remote--cut nil)
-  (when from
-    (romacs-agent-log--writing (save-excursion (goto-char (point-min)) (insert (romacs-agent-log--earlier-line from)))))
+  (setq romacs-agent-remote--earlier nil romacs-agent-remote--cut nil)
+  (romacs-agent-log--begin-at from)
   ;; What streams at its end goes on streaming: the live units that
   ;; follow may carry on its message.
   (let ((romacs-agent-log--closes-deferred t))

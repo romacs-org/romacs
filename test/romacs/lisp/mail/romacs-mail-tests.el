@@ -4053,6 +4053,23 @@ search again, as for changed mail, keeps the row at point."
               (should (= (cl-count "html" fake-requests :key #'car :test #'equal) html-before))
               (should (= opened 1)))))))))
 
+(defun romacs-mail-tests--check-html-write-failure (failure)
+  (ert-with-temp-directory runtime :suffix "-rmail"
+    (let ((process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment)))
+      (cl-letf (((symbol-function 'write-region)
+                 (lambda (&rest _) (signal (car failure) (cdr failure)))))
+        (should (equal (condition-case err
+                           (romacs-mail-html--write-temp "<p>Secret</p>")
+                         ((error quit) err))
+                       failure)))
+      (should-not (directory-files (romacs-mail-html--tmp-dir) nil directory-files-no-dot-files-regexp)))))
+
+(ert-deftest romacs-mail-html-write-temp-cleans-up-on-error ()
+  (romacs-mail-tests--check-html-write-failure '(error "Write failed")))
+
+(ert-deftest romacs-mail-html-write-temp-cleans-up-on-quit ()
+  (romacs-mail-tests--check-html-write-failure '(quit)))
+
 (ert-deftest romacs-mail-html-crypto-local-hardening-and-permissions ()
   (romacs-mail-test-buffers--excursion
     (let* ((runtime (make-temp-file "rmail-chtml-" t)) (eml (expand-file-name "enc.eml" runtime))

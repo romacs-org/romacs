@@ -15127,6 +15127,31 @@ the following form evaluates to nil:
 (register-definition-prefixes "let-alist" '("let-alist--"))
 
 
+;;; Generated autoloads from ../library/library-operations.el
+
+(autoload 'library-search "library-operations"
+"Search the user's Library. Query: words or \"a phrase\", type:book,paper
+tag:study year:2010..2015 year:2015.. year:>2015 is:reading,done,new in:Source.
+A leading - negates. Limit 1–50 (default 10). For more, repeat the query
+with next as cursor. Pass path as file to document_read.
+
+Return a request for `library-search-page'.
+
+(fn &optional QUERY LIMIT CURSOR)")
+(operation-declare 'library-search '(library "search" :function library-search :args ((query string) (limit integer) (cursor strings)) :required nil :reads t :wait library-search-page))
+(autoload 'library-get "library-operations"
+"Return one item by ID or path, with a link citing its saved place.
+
+(fn ID)")
+(operation-declare 'library-get '(library "get" :function library-get :args ((id string)) :required (id)))
+(autoload 'library-visit "library-operations"
+"Show the item by ID or path at its saved place, or use FIELDS such as page=7.
+
+(fn ID &optional FIELDS)")
+(operation-declare 'library-visit '(library "open" :function library-visit :args ((id string) (fields string)) :required (id) :name open :wait (library-open-result library-open-stop)))
+(register-definition-prefixes "library-operations" '("library-"))
+
+
 ;;; Generated autoloads from ../elisp/tools/lisp-mnt.el
 
 (register-definition-prefixes "lisp-mnt" '("lm-"))
@@ -16952,7 +16977,7 @@ QUALITY can be:
   nil, in which case we may return nil rather than an approximation.
 
 (fn POSITION &optional QUALITY CODING-SYSTEM)")
-(register-definition-prefixes "mule-util" '("filepos-to-bufferpos--dos" "truncate-string-ellipsis"))
+(register-definition-prefixes "mule-util" '("filepos-to-bufferpos--" "truncate-string-ellipsis"))
 
 
 ;;; Generated autoloads from multisession.el
@@ -18302,6 +18327,11 @@ With a numeric prefix, show all headlines up to that level.
 ;;; Generated autoloads from ../org/org-num.el
 
 (register-definition-prefixes "org-num" '("org-num-"))
+
+
+;;; Generated autoloads from ../org/org-output.el
+
+(register-definition-prefixes "org-output" '("org-"))
 
 
 ;;; Generated autoloads from ../org/org-pcomplete.el
@@ -20936,6 +20966,8 @@ line is inserted at a point vertically under point, etc.
 RECTANGLE should be a list of strings.
 After this command, the mark is at the upper left corner
 and point is at the lower right corner.
+In a byte buffer, text that it cannot hold in any line is refused before
+anything changes.
 
 (fn RECTANGLE)")
 (autoload 'open-rectangle "rect"

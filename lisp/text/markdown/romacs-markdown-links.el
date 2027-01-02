@@ -150,17 +150,7 @@ Each link carries `romacs-markdown-link-target' as (LABEL . DEST)."
           (unless (string-empty-p dest)
             (put-text-property lbeg lend 'romacs-markdown-link-target
                                (cons (romacs-markdown--link-label-in-buf lbeg lend) dest))))
-        (unless descriptive
-          (romacs-markdown-clear-link-invisibility (point-min) cutoff))
-        (let ((at (point-min))
-              (drop (if descriptive '(romacs-markdown-markup romacs-markdown-link) '(romacs-markdown-markup)))
-              (parts nil))
-          (while (< at cutoff)
-            (let ((next (next-single-property-change at 'invisible nil cutoff)))
-              (unless (memq (get-text-property at 'invisible) drop)
-                (push (buffer-substring at next) parts))
-              (setq at next)))
-          (apply #'concat (nreverse parts)))))))
+        (romacs-markdown--visible-string cutoff descriptive)))))
 
 ;;; Opening links
 

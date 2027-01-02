@@ -12,7 +12,12 @@ import agent_tour  # noqa: E402
 class AgentTour(unittest.TestCase):
     def test_task_reply_refusal_precedes_delegation(self):
         with tempfile.TemporaryDirectory() as tmp:
-            steps = agent_tour.tour(Path(tmp), {'task': 'review this', 'target': {'provider': 'codex'}})
+            registry = [('library', ['open', 'get', 'tag', 'search', 'add'])]
+            steps = agent_tour.tour(Path(tmp), {'task': 'review this', 'target': {'provider': 'codex'}}, registry)
+            self.assertEqual([agent_tour.step_key(t, a) for t, a, _ in steps if t == 'library'],
+                             ['library add', 'library tag', 'library search', 'library get', 'library open'])
+            with self.assertRaisesRegex(AssertionError, 'forget'):
+                agent_tour.operation_steps(Path(tmp), registry + [('library', ['forget'])])
         names = [tool for tool, _, _ in steps]
         self.assertLess(names.index('romacs_task_reply'), names.index('romacs_delegate_task'))
         self.assertLess(names.index('romacs_task_reply'), names.index('romacs_task_send'))

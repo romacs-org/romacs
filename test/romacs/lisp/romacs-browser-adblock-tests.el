@@ -249,6 +249,47 @@ Another function's failure on the hook keeps none from it."
         (should (equal (opened) '(t)))
         (should-not (opened))))))
 
+(defun romacs-browser-adblock-tests--target (current pages &optional explicit)
+  "The page whose status is asked for, or the message of the error.
+CURRENT is this buffer's page and EXPLICIT the one asked about, if any.
+PAGES holds (ID OWNER STATE), registered in that order where OWNER is
+`owned' or `released'.  Reading the STATE `gone' signals."
+  (with-temp-buffer
+    (let ((romacs-browser--buffers (make-hash-table))
+          (romacs-browser-page current))
+      (pcase-dolist (`(,page ,owner ,_) pages)
+        (when owner
+          (puthash page (and (eq owner 'owned) (current-buffer)) romacs-browser--buffers)))
+      (cl-letf (((symbol-function 'romacs-browser-page-state)
+                 (lambda (page)
+                   (let ((state (nth 2 (assq page pages))))
+                     (if (eq state 'gone) (error "No page %s" page) state))))
+                ((symbol-function 'romacs-browser-call)
+                 (lambda (page &rest _) (list :asked page))))
+        (condition-case err
+            (plist-get (romacs-browser-adblock-status explicit) :asked)
+          (error (error-message-string err)))))))
+
+(ert-deftest romacs-browser-adblock-skips-pages-that-cannot-answer ()
+  "A page that is gone, without state, released or dead loses to a live
+one, as this buffer's page and as another.  With none live there is no
+page to ask, rather than that page's own error."
+  (let* ((live '(:url "about:blank")) (dead '(:url "about:blank" :dead t))
+         (other `(5 owned ,live))
+         (cases `((1 nil gone) (1 nil nil) (1 nil ,dead)
+                  (nil owned gone) (nil owned nil) (nil owned ,dead) (nil released ,live))))
+    (should (equal (mapcar (lambda (case) (list case 5 "No live browser page")) cases)
+                   (mapcar (lambda (case)
+                             (let ((current (car case)) (page (cons 1 (cdr case))))
+                               (list case
+                                     (romacs-browser-adblock-tests--target current (list page other))
+                                     (romacs-browser-adblock-tests--target current (list page)))))
+                           cases)))
+    ;; This buffer's live page comes first though no buffer is registered
+    ;; for it, and a page asked about by name is not second-guessed.
+    (should (eq (romacs-browser-adblock-tests--target 7 `(,other (7 nil ,live))) 7))
+    (should (eq (romacs-browser-adblock-tests--target 7 `(,other (7 nil ,live) (9 nil gone)) 9) 9))))
+
 (ert-deftest romacs-browser-adblock-first-page-of-a-helper-is-configured-cef ()
   "The first page of a new helper loads under the options, in a session
 with no browser buffer: blocked by the lists the last helper cached, and

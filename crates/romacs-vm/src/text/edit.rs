@@ -256,9 +256,15 @@ impl TextBody {
     }
     /// Overwrite the characters of R with characters of the same total byte
     /// length, keeping text properties, point and markers.
-    pub(crate) fn overwrite(&mut self, r: Range<ByteOffset>, replacement: &[u8]) -> Result<()> {
+    pub(super) fn overwrite(&mut self, r: Range<ByteOffset>, replacement: &[u8]) -> Result<()> {
         self.validate_range(&r)?;
         let piece = Piece::internal(replacement).map_err(|unheld| self.unheld(r.start, &unheld))?;
+        self.overwrite_piece(r, piece)
+    }
+    /// Overwrite the characters of R with a prebuilt piece of the same byte
+    /// length, keeping text properties, point and markers.
+    pub(super) fn overwrite_piece(&mut self, r: Range<ByteOffset>, piece: Piece) -> Result<()> {
+        self.validate_range(&r)?;
         if piece.len() != r.end.0 - r.start.0 {
             return Err("overwrite length differs".into());
         }

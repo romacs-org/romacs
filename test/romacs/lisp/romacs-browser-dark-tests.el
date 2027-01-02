@@ -140,12 +140,68 @@ print(f'{total / max(count, 1):.2f}')")
       (should-not romacs-browser--dark-mode-override)
       (should (eq (get-text-property 0 'face last-msg) 'romacs-browser-dark-badge)))))
 
+(defun romacs-browser-dark-tests--own (page)
+  "Register this buffer as a browser showing PAGE without starting CEF."
+  (setq-local major-mode 'romacs-browser-mode)
+  (romacs-browser-own-page page (current-buffer)))
+
+(ert-deftest romacs-browser-dark-rechecks-pages-during-a-theme-update ()
+  "Release one page and replace the next while the first call waits.
+Only the remaining page should receive both overrides."
+  (let ((romacs-browser--buffers (make-hash-table))
+        (romacs-browser-dark-mode 'theme)
+        (first (generate-new-buffer " *first*"))
+        (next (generate-new-buffer " *next*"))
+        (sent nil))
+    (unwind-protect
+        (with-temp-buffer
+          (with-current-buffer first (romacs-browser-dark-tests--own 1))
+          (with-current-buffer next (romacs-browser-dark-tests--own 2))
+          (romacs-browser-dark-tests--own 3)
+          (cl-letf (((symbol-function 'romacs-browser-status) (lambda () '(:running t)))
+                    ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "about:blank")))
+                    ((symbol-function 'romacs-browser-call)
+                     (lambda (page method &rest _)
+                       (push (list page method) sent)
+                       (when (and (= page 1) (equal method "Emulation.setEmulatedMedia"))
+                         (romacs-browser-own-page 1 nil)
+                         (romacs-browser-own-page 4 next)))))
+            (romacs-browser-dark--on-theme 'modus-vivendi))
+          (should (equal (nreverse sent)
+                         '((1 "Emulation.setEmulatedMedia")
+                           (3 "Emulation.setEmulatedMedia")
+                           (3 "Emulation.setAutoDarkModeOverride"))))
+          (should-not (buffer-local-value 'romacs-browser-dark--applied first))
+          (should-not (buffer-local-value 'romacs-browser-dark--applied next))
+          (should (equal romacs-browser-dark--applied (cons 3 (romacs-browser-dark--effective-p)))))
+      (kill-buffer first)
+      (kill-buffer next))))
+
+(ert-deftest romacs-browser-dark-rechecks-scheme-after-each-reply ()
+  "A changed override stops the old push and prevents stale credit."
+  (dolist (change-at '(1 2))
+    (with-temp-buffer
+      (let ((romacs-browser--buffers (make-hash-table))
+            (romacs-browser-dark-mode t)
+            (calls 0))
+        (romacs-browser-dark-tests--own 1)
+        (cl-letf (((symbol-function 'romacs-browser-status) (lambda () '(:running t)))
+                  ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "about:blank")))
+                  ((symbol-function 'romacs-browser-call)
+                   (lambda (&rest _)
+                     (when (= (cl-incf calls) change-at)
+                       (setq romacs-browser--dark-mode-override 'light)))))
+          (romacs-browser-dark--apply-all)
+          (should (= calls change-at))
+          (should-not romacs-browser-dark--applied))))))
+
 (ert-deftest romacs-browser-dark-a-failed-push-is-tried-again ()
   "Dark mode counts as applied once both calls succeeded, whatever they
 return: a page's next state repeats a failed push, and no other."
   (with-temp-buffer
-    (setq romacs-browser-page 1)
-    (let ((romacs-browser-dark-mode t) (failing "Emulation.setEmulatedMedia") (sent nil))
+    (let ((romacs-browser--buffers (make-hash-table))
+          (romacs-browser-dark-mode t) (failing "Emulation.setEmulatedMedia") (sent nil))
+      (romacs-browser-dark-tests--own 1)
       (cl-letf (((symbol-function 'romacs-browser-status) (lambda () '(:running t)))
                 ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "about:blank")))
                 ((symbol-function 'romacs-browser-call)
@@ -175,9 +231,8 @@ one page make one call of each, dark mode's forced if any forces it."
         (romacs-browser--due nil) (seen nil))
     (unwind-protect
         (with-current-buffer buffer
-          (puthash 1 buffer romacs-browser--buffers)
-          (setq romacs-browser-page 1
-                romacs-browser-dark--applied (cons 1 (romacs-browser-dark--effective-p)))
+          (romacs-browser-dark-tests--own 1)
+          (setq romacs-browser-dark--applied (cons 1 (romacs-browser-dark--effective-p)))
           (add-hook 'romacs-browser-page-functions #'romacs-browser-dark--on-event nil t)
           (add-hook 'romacs-browser-page-functions #'romacs-browser-adblock--on-event nil t)
           (cl-letf (((symbol-function 'romacs-browser--take-events) (lambda () events))
@@ -205,7 +260,7 @@ no event of its comes."
         (romacs-browser-dark-mode t) (romacs-browser--due nil) (sent nil))
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-display-buffer-beside) (lambda (&rest _) (selected-window)))
-                  ((symbol-function 'romacs-browser-view-attach) (lambda (page) (setq romacs-browser-page page)))
+                  ((symbol-function 'romacs-browser-view-attach) #'romacs-browser-dark-tests--own)
                   ((symbol-function 'romacs-browser--sync-views) #'ignore)
                   ((symbol-function 'romacs-browser-status) (lambda () '(:running t)))
                   ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "about:blank" :title "Page")))

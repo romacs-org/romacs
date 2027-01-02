@@ -184,7 +184,7 @@ mod spell;
 mod sqlite;
 mod string_compare;
 mod strings;
-mod subst_char;
+pub(crate) mod subst_char;
 mod surface;
 mod symbol_cells;
 mod sympos;

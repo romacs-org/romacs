@@ -105,9 +105,13 @@
 ;; Per native slot, keep a true name and (for CSL only) the projection.
 (defvar references--cache (make-hash-table :test #'equal))
 
-(defun references--trim (bytes idle)
-  (dolist (file (romacs--references-trim bytes idle))
+(defun references--trim (&optional bytes idle)
+  (dolist (file (romacs--references-trim (or bytes (* 32 1024 1024)) (or idle 60)))
     (remhash file references--cache)))
+
+;; The initiating buffer can die before its next poll.  Reap its worker
+;; even if no buffer asks for the bibliography again.
+(add-hook 'post-gc-hook #'references--trim)
 
 (defun references--attributes (path)
   (let ((a (file-attributes path)))
@@ -200,8 +204,7 @@ file name handlers.  Its text is as new as the call, or has :error."
                      (plist-get (romacs--references-state path (references--buffer path nil)) :changed))
             (setcdr read (references--read path nil nil))))))
     (setq sources (mapcar (lambda (read) (references--published read mode)) reads))
-    (unless (or (eq mode 'cached) (references-pending-p sources))
-      (references--trim (* 32 1024 1024) 60))
+    (unless (eq mode 'cached) (references--trim))
     sources))
 
 (defun references-revisions (sources)

@@ -128,10 +128,12 @@
   "owned": [
     "lisp/calendar/calendar-floater.el",
     "lisp/editing/path-fit.el",
+    "lisp/elisp/operation.el",
     "lisp/languages/blood-mode.el",
     "lisp/languages/kotlin-ts-mode.el",
     "lisp/languages/nix-mode.el",
     "lisp/languages/nix-tools.el",
+    "lisp/library/library-operations.el",
     "lisp/org/org-display-headings.el",
     "lisp/org/org-display-items.el",
     "lisp/org/org-display.el",

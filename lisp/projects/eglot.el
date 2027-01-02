@@ -2171,7 +2171,7 @@ and Eglot will set this variable automatically.")
       (let ((goal-byte (+ bol-bytes n)))
         (goto-char bol)
         (while (and (< (position-bytes (point)) goal-byte) (< (point) eol))
-          (skip-chars-forward "\0-\x3fff7f"
+          (skip-chars-forward "\0-\U0010FFFF"
                               (min eol (or (and (fixnump goal-byte)
                                                 (byte-to-position goal-byte))
                                            eol)))

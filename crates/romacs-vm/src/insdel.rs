@@ -15,6 +15,20 @@ use crate::properties::Key;
 
 type Faulty<T> = std::result::Result<T, Fault>;
 
+/// Only ASCII and legacy raw-byte characters in text denote octets.
+/// In particular, U+0080..U+00FF still need an explicit encoding.
+pub(crate) fn text_octet(code: u32) -> crate::Result<u8> {
+    if code < 128 || (code > crate::lstring::MAX_5_BYTE_CHAR && code <= crate::lstring::MAX_CHAR) {
+        return Ok(romacs_regex::emacs_char::char_to_byte8(code));
+    }
+    Err(format!("Cannot insert U+{code:04X} into a unibyte buffer. Use encode-coding-string first"))
+}
+
+/// An integer argument can name a byte directly.
+pub(crate) fn integer_octet(code: u32) -> crate::Result<u8> {
+    u8::try_from(code).or_else(|_| text_octet(code))
+}
+
 /// Undo recording and its optional notification are independent of
 /// `inhibit-modification-hooks`. A disabled undo list never gets a notice.
 enum Undo {

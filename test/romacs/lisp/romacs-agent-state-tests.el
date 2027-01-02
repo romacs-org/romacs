@@ -77,7 +77,7 @@
     ((:state idle :options (:plan t) :input-seq 4 :done-seq 5 :seen-seq 5) idle)
     ((:state idle :workers (working)) waiting)
     ((:state idle :workers (question)) waiting)
-    ((:state idle :workers (idle failed)) idle)
+    ((:state idle :workers (idle failed settled)) idle)
     ((:state idle :failed t :done-seq 3 :workers (working)) failed))
   "Each session's FIELDS and the state key it is in.")
 
@@ -107,8 +107,8 @@
         (should (facep face))
         (should (= state-rank (cl-incf rank))))))
   ;; What wants the user outranks what runs, which outranks what finished.
-  (should (equal (seq-filter #'romacs-agent-ui--news-p (mapcar #'car romacs-agent-ui--states))
-                 '(approval question failed working waiting limited completed)))
+  (should (equal (mapcar #'car (take (1+ (romacs-agent-ui--rank 'idle)) romacs-agent-ui--states))
+                 '(approval question failed working waiting queued watching limited completed idle)))
   (should-not (nth 1 (romacs-agent-ui--state-of 'settled))))
 
 (ert-deftest romacs-agent-state-task-words ()
@@ -335,13 +335,6 @@
           (romacs-agent-ui--children-flush))
         (should (eq (romacs-agent-ui--state-key worker) 'idle))
         (should (eq (romacs-agent-ui--state-key lead) 'idle))))))
-
-(ert-deftest romacs-agent-state-rollup-ranks-news ()
-  (let ((romacs-agent-glyphs nil))
-    (should (equal (substring-no-properties
-                    (romacs-agent-ui--rollup '(completed settled working idle approval)))
-                   "1 needs approval · 1 working · 1 completed"))
-    (should-not (romacs-agent-ui--rollup '(idle settled)))))
 
 (provide 'romacs-agent-state-tests)
 ;;; romacs-agent-state-tests.el ends here

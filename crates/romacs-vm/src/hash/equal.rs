@@ -1,8 +1,64 @@
 //! GNU `internal_equal` on Lisp values. One walk carries cycle detection
 //! and polling through recursive comparisons and iterative list tails.
 use super::{HashFault, Hashed, Native, Test, keys::Shape, walk::{Mode, Walk, WALK_CHUNK}};
-use crate::{Closure, Result, Value, Vm, char_table::CharTable, data, tails::TailWalk};
-use std::ops::ControlFlow::{self, Break, Continue};
+use crate::{Closure, Result, Value, Vm, char_table::CharTable, data, store_val::StoreVal, tails::TailWalk};
+use romacs_store::{PropSet, Runs, runs::Masked as _};
+use std::ops::{ControlFlow::{self, Break, Continue}, Range};
+
+/// Per-walk state extending `Walk` with optional polling during
+/// `Mode::IncludingProperties` (for the standalone `equal-including-properties`
+/// primitive; hash-table comparisons never quit) and mode-isolated cycle sets
+/// so plain-`equal` comparisons inside text properties never pollute outer
+/// `equal-including-properties` cycle tracking.
+struct EqualWalk {
+    walk: Walk,
+    prop_seen: Option<rustc_hash::FxHashSet<(u64, u64)>>,
+    poll_including_props: bool,
+    prop_steps: usize,
+}
+
+impl EqualWalk {
+    fn new(mode: Mode, poll_including_props: bool) -> Self {
+        Self { walk: Walk::new(mode), prop_seen: None, poll_including_props, prop_steps: 0 }
+    }
+
+    #[inline]
+    fn including_properties(&self) -> bool {
+        self.walk.mode == Mode::IncludingProperties
+    }
+
+    #[inline]
+    fn seen_pair(&mut self, a: Value, b: Value) -> bool {
+        if self.including_properties() {
+            !self.prop_seen.get_or_insert_default().insert((a.0, b.0))
+        } else {
+            self.walk.seen_pair(a, b)
+        }
+    }
+
+    #[inline]
+    fn poll_due(&mut self, n: usize) -> bool {
+        if self.walk.poll_due(n) { return true; }
+        if !self.poll_including_props { return false; }
+        self.prop_steps += n;
+        if self.prop_steps < WALK_CHUNK { return false; }
+        self.prop_steps = 0;
+        true
+    }
+}
+
+fn active_prop_set<'a>(
+    cur: Option<&'a (Range<usize>, &'a PropSet<StoreVal>)>,
+    pos: usize,
+    byte_len: usize,
+    empty: &'a PropSet<StoreVal>,
+) -> (&'a PropSet<StoreVal>, usize) {
+    match cur {
+        Some((r, set)) if r.start <= pos => (set, r.end),
+        Some((r, _)) => (empty, r.start),
+        None => (empty, byte_len),
+    }
+}
 
 /// Ordered slots, with the first mismatch or fault ending the walk.
 fn same_slots<T: Copy>(left: &[T], right: &[T], mut same: impl FnMut(T, T) -> Hashed<bool>) -> Hashed<bool> {
@@ -35,7 +91,7 @@ impl Vm {
     }
     /// GNU `internal_equal` (plain `equal`): cycle-aware and depth-limited.
     pub(crate) fn equal(&self, a: Value, b: Value) -> Hashed<bool> {
-        self.equal_at(a, b, 0, &mut Walk::new(Mode::Plain))
+        self.equal_at(a, b, 0, &mut EqualWalk::new(Mode::Plain, false))
     }
     /// `equal` for a primitive whose faults travel as text
     /// (`primitive_condition`).
@@ -51,14 +107,14 @@ impl Vm {
     /// full call raises or polls (`equal_primitive`).
     #[inline(never)]
     pub(crate) fn equal_site_kernel(&self, a: Value, b: Value) -> Value {
-        self.equal_at(a, b, 0, &mut Walk::new(Mode::Polled)).map_or(Value::UNBOUND, Value::from_bool)
+        self.equal_at(a, b, 0, &mut EqualWalk::new(Mode::Polled, false)).map_or(Value::UNBOUND, Value::from_bool)
     }
     /// `equal` called as itself, inside the scope its call target grants:
     /// the walk polled; stopped, the poll quits (`native_poll_text`), or,
     /// with nothing to quit for after all, the walk runs again unpolled.
     /// Nothing is made, so a stop anywhere is consistent.
     pub(crate) fn equal_primitive(&mut self, a: Value, b: Value) -> Result<bool> {
-        match self.equal_at(a, b, 0, &mut Walk::new(Mode::Polled)) {
+        match self.equal_at(a, b, 0, &mut EqualWalk::new(Mode::Polled, false)) {
             Err(HashFault::Stopped) => {
                 self.native_poll_text()?;
                 self.equal_text(a, b)
@@ -75,12 +131,17 @@ impl Vm {
     /// `internal_equal` with `EQUAL_INCLUDING_PROPERTIES`: strings must also
     /// carry equal text properties at every position.
     pub(crate) fn equal_including_properties(&self, a: Value, b: Value) -> Hashed<bool> {
-        self.equal_at(a, b, 0, &mut Walk::new(Mode::IncludingProperties))
+        self.equal_at(a, b, 0, &mut EqualWalk::new(Mode::IncludingProperties, false))
+    }
+    /// `equal-including-properties` called as its own primitive: polled via
+    /// `own_stop_due()`, returning `HashFault::Stopped` when a quit is due.
+    pub(crate) fn equal_including_properties_polled(&self, a: Value, b: Value) -> Hashed<bool> {
+        self.equal_at(a, b, 0, &mut EqualWalk::new(Mode::IncludingProperties, true))
     }
     /// fns.c `internal_equal`'s guard past depth 10: whether A and B, a
     /// container pair, are already being compared, which makes them equal
     /// so far; recorded if not. Past depth 200, an error.
-    fn equal_pair_seen(&self, a: Value, b: Value, depth: usize, walk: &mut Walk) -> Hashed<bool> {
+    fn equal_pair_seen(&self, a: Value, b: Value, depth: usize, walk: &mut EqualWalk) -> Hashed<bool> {
         if depth > 200 {
             return Err(HashFault::Error("Stack overflow in equal", None));
         }
@@ -92,12 +153,19 @@ impl Vm {
         Ok(walk.seen_pair(a, b))
     }
 
+    fn string_props(&self, v: Value) -> Option<&data::StringProperties> {
+        match self.object_if(v) {
+            Some(data::Object::String(s) | data::Object::RawString(s)) => Some(&s.properties),
+            _ => None,
+        }
+    }
+
     fn equal_at(
         &self,
         mut a: Value,
         mut b: Value,
         mut depth: usize,
-        walk: &mut Walk,
+        walk: &mut EqualWalk,
     ) -> Hashed<bool> {
         loop {
             if depth > 10 && self.equal_pair_seen(a, b, depth, walk)? { return Ok(true); }
@@ -119,8 +187,16 @@ impl Vm {
         if let (Some(data::Object::String(x) | data::Object::RawString(x)), Some(data::Object::String(y) | data::Object::RawString(y)))
             = (self.object_if(a), self.object_if(b))
         {
-            return Ok(x.len() == y.len() && x.bytes() == y.bytes() && (walk.mode != Mode::IncludingProperties || self.string_intervals_equal(a, b, x.len())?));
+            if x.len() != y.len() || x.bytes() != y.bytes() { return Ok(false); }
+            if !walk.including_properties() || (x.properties.is_empty() && y.properties.is_empty()) {
+                return Ok(true);
+            }
+            return self.string_properties_equal(Some(&x.properties), Some(&y.properties), x.bytes().len(), walk);
         }
+        self.equal_object_shape(a, b, depth, walk)
+    }
+
+    fn equal_object_shape(&self, a: Value, b: Value, depth: usize, walk: &mut EqualWalk) -> Hashed<bool> {
         Ok(match (self.shape(a), self.shape(b)) {
             (Shape::Float(x), Shape::Float(y)) => x == y,
             (Shape::Bignum(x), Shape::Bignum(y)) => x == y,
@@ -128,7 +204,13 @@ impl Vm {
             // fns.c: symbol and position with the flag off, the symbol alone with it on.
             (Shape::Positioned(sym, at), Shape::Positioned(other, there)) => sym == other && (at == there || self.symbols_with_pos_enabled()),
             (Shape::Text { bytes: x, chars: left }, Shape::Text { bytes: y, chars: right }) => {
-                left == right && x == y && (walk.mode != Mode::IncludingProperties || self.string_intervals_equal(a, b, left)?)
+                if left != right || x != y { return Ok(false); }
+                if !walk.including_properties() { return Ok(true); }
+                let (lp, rp) = (self.string_props(a), self.string_props(b));
+                if lp.is_none_or(data::StringProperties::is_empty) && rp.is_none_or(data::StringProperties::is_empty) {
+                    return Ok(true);
+                }
+                self.string_properties_equal(lp, rp, x.len(), walk)?
             }
             (Shape::Vector(x), Shape::Vector(y))
             | (Shape::Record(x), Shape::Record(y)) => self.equal_items(x, y, depth, walk)?,
@@ -171,7 +253,7 @@ impl Vm {
     /// too (an oclosure has those). Otherwise a docstring is a slot of its
     /// own, and bindings are read from the current environment when
     /// retained, else from capture cells.
-    fn equal_closures(&self, left: &Closure, right: &Closure, depth: usize, walk: &mut Walk) -> Hashed<bool> {
+    fn equal_closures(&self, left: &Closure, right: &Closure, depth: usize, walk: &mut EqualWalk) -> Hashed<bool> {
         if !left.metadata.is_empty() && !right.metadata.is_empty() {
             return same_slots(&left.metadata, &right.metadata, |a, b| self.equal_at(a, b, depth + 1, walk));
         }
@@ -201,7 +283,7 @@ impl Vm {
         (a, left): (Value, &CharTable),
         (b, right): (Value, &CharTable),
         depth: usize,
-        walk: &mut Walk,
+        walk: &mut EqualWalk,
     ) -> Hashed<bool> {
         if walk.seen_pair(a, b) { return Ok(true); }
         let mut same = |x, y| self.equal_at(x, y, depth + 1, walk);
@@ -238,33 +320,94 @@ impl Vm {
         Ok(Some(values))
     }
 
-    /// `compare_string_intervals`: the same properties, with `equal` values,
-    /// over every run of either string (the texts are already equal).
-    fn string_intervals_equal(&self, a: Value, b: Value, len: usize) -> Hashed<bool> {
-        let internal = |_: crate::prim::Fault| HashFault::Internal("text property runs".into());
-        let mut starts = self.property_run_starts(a).map_err(internal)?;
-        starts.extend(self.property_run_starts(b).map_err(internal)?);
-        starts.sort_unstable();
-        starts.dedup();
-        for start in starts {
-            let at = usize::try_from(start).map_err(|_| HashFault::Internal("text property runs".into()))?;
-            if at >= len { break; }
-            let x = self.annotation_raw(a, at).map_err(HashFault::Internal)?;
-            let y = self.annotation_raw(b, at).map_err(HashFault::Internal)?;
-            if x.len() != y.len() { return Ok(false); }
-            for (key, value) in &x {
-                let Some((_, other)) = y.iter().find(|(k, _)| k == key) else { return Ok(false) };
-                if !self.equal(*value, *other)? { return Ok(false); }
+    /// `compare_string_intervals`: lockstep-merge property runs over `0..byte_len`
+    /// without B-tree point lookups, comparing keys by `eq` (bijective store
+    /// `Key`, including uninterned keys) and property values with plain `equal`.
+    fn string_properties_equal(
+        &self,
+        left: Option<&data::StringProperties>,
+        right: Option<&data::StringProperties>,
+        byte_len: usize,
+        walk: &mut EqualWalk,
+    ) -> Hashed<bool> {
+        if byte_len == 0 { return Ok(true); }
+        let empty_runs = Runs::default();
+        let empty_set = PropSet::default();
+        let mut left_it = left.map_or(&empty_runs, data::StringProperties::runs).iter(0..byte_len);
+        let mut right_it = right.map_or(&empty_runs, data::StringProperties::runs).iter(0..byte_len);
+        let (mut left_cur, mut right_cur, mut pos) = (left_it.next(), right_it.next(), 0usize);
+        while pos < byte_len {
+            let (l_set, l_end) = active_prop_set(left_cur.as_ref(), pos, byte_len, &empty_set);
+            let (r_set, r_end) = active_prop_set(right_cur.as_ref(), pos, byte_len, &empty_set);
+            if !self.prop_sets_equal(l_set, r_set, walk)? { return Ok(false); }
+            pos = l_end.min(r_end);
+            if left_cur.as_ref().is_some_and(|(r, _)| r.end <= pos) { left_cur = left_it.next(); }
+            if right_cur.as_ref().is_some_and(|(r, _)| r.end <= pos) { right_cur = right_it.next(); }
+            if walk.poll_due(1) && self.own_stop_due() { return Err(HashFault::Stopped); }
+        }
+        Ok(true)
+    }
+
+    fn prop_sets_equal(
+        &self,
+        left: &PropSet<StoreVal>,
+        right: &PropSet<StoreVal>,
+        walk: &mut EqualWalk,
+    ) -> Hashed<bool> {
+        if left.same_repr(right) { return Ok(true); }
+        if left.mask() != right.mask() { return Ok(false); }
+        let (a, b) = (left.props(), right.props());
+        if a.len() != b.len() { return Ok(false); }
+        if a.iter().zip(b).all(|(x, y)| x.key == y.key) {
+            for (x, y) in a.iter().zip(b) {
+                if x.value != y.value && !self.equal_prop_value(&x.value, &y.value, walk)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        if a.len() <= 16 {
+            for x in a {
+                let Some(y) = right.get(x.key) else { return Ok(false) };
+                if x.value != y.value && !self.equal_prop_value(&x.value, &y.value, walk)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        let by_key: rustc_hash::FxHashMap<_, _> = b.iter().map(|p| (p.key, &p.value)).collect();
+        for x in a {
+            let Some(&y) = by_key.get(&x.key) else { return Ok(false) };
+            if x.value != *y && !self.equal_prop_value(&x.value, y, walk)? {
+                return Ok(false);
             }
         }
         Ok(true)
     }
+
+    /// GNU `compare_string_intervals` compares property values with plain `equal`
+    /// (NOT `equal-including-properties`), starting depth at 0 while sharing cycle tracking.
+    fn equal_prop_value(
+        &self,
+        left: &StoreVal,
+        right: &StoreVal,
+        walk: &mut EqualWalk,
+    ) -> Hashed<bool> {
+        let (a, b) = (self.store_pool.resolve(left), self.store_pool.resolve(right));
+        if self.lisp_eq(a, b) { return Ok(true); }
+        let saved = walk.walk.mode;
+        walk.walk.mode = if walk.poll_including_props { Mode::Polled } else { Mode::Plain };
+        let result = self.equal_at(a, b, 0, walk);
+        walk.walk.mode = saved;
+        result
+    }
+
     fn equal_items(
         &self,
         x: &[Value],
         y: &[Value],
         depth: usize,
-        walk: &mut Walk,
+        walk: &mut EqualWalk,
     ) -> Hashed<bool> {
         if x.len() != y.len() {
             return Ok(false);
@@ -284,7 +427,7 @@ impl Vm {
         mut a: Value,
         mut b: Value,
         depth: usize,
-        walk: &mut Walk,
+        walk: &mut EqualWalk,
         b_circular: bool,
     ) -> Hashed<ControlFlow<bool, (Value, Value)>> {
         let mut cycle = TailWalk::new(a);
@@ -310,5 +453,124 @@ impl Vm {
         // Short spines also count toward the walk's next poll.
         if walk.poll_due(steps % WALK_CHUNK) && self.own_stop_due() { return Err(HashFault::Stopped); }
         Ok(if b_circular { Break(false) } else { Continue((a, b)) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HashFault, Vm};
+    use crate::quit::QuitSignal;
+    use std::sync::Arc;
+
+    #[test]
+    fn equal_including_properties_handles_runs_uninterned_cycles_and_plain_values() {
+        let mut vm = Vm::new();
+        for (form, expected) in [
+            ("(equal-including-properties \"abc\" \"abc\")", "t"),
+            ("(equal-including-properties (unibyte-string 255 128) (let ((s (unibyte-string 255 128))) (put-text-property 0 1 'a 1 s) (remove-text-properties 0 1 '(a nil) s) s))", "t"),
+            ("(equal-including-properties (unibyte-string 255 128) (let ((s (unibyte-string 255 128))) (put-text-property 0 1 'a 1 s) s))", "nil"),
+            // Merged run vs split runs with reordered plist keys and non-eq equal values.
+            ("(let ((a (copy-sequence \"abcdef\")) (b (copy-sequence \"abcdef\")))
+                (set-text-properties 0 6 (list 'x (list 1 2) 'y 'bold) a)
+                (set-text-properties 0 3 (list 'y 'bold 'x (list 1 2)) b)
+                (set-text-properties 3 6 (list 'x (list 1 2) 'y 'bold) b)
+                (equal-including-properties a b))", "t"),
+            // >16 reordered keys (exercises FxHashMap path).
+            ("(let ((a (copy-sequence \"ab\")) (b (copy-sequence \"ab\")) (i 0) (pa nil) (pb nil))
+                (while (< i 20)
+                  (let ((k (intern (format \"k%d\" i))))
+                    (setq pa (cons k (cons (list i) pa)))
+                    (setq pb (append pb (list k (list i)))))
+                  (setq i (1+ i)))
+                (set-text-properties 0 2 pa a)
+                (set-text-properties 0 2 pb b)
+                (equal-including-properties a b))", "t"),
+            // GNU: property values compare with plain equal (NOT equal-including-properties).
+            ("(let ((a (copy-sequence \"x\")) (b (copy-sequence \"x\")) (pv (copy-sequence \"v\")))
+                (put-text-property 0 1 'face 'bold pv)
+                (put-text-property 0 1 'p pv a)
+                (put-text-property 0 1 'p \"v\" b)
+                (equal-including-properties a b))", "t"),
+            // Uninterned keys: same symbol matches, distinct symbols with same name differ.
+            ("(let ((k1 (make-symbol \"u\")) (k2 (make-symbol \"u\")) (a (copy-sequence \"x\")) (b (copy-sequence \"x\")) (c (copy-sequence \"x\")))
+                (put-text-property 0 1 k1 7 a)
+                (put-text-property 0 1 k1 7 b)
+                (put-text-property 0 1 k2 7 c)
+                (list (equal-including-properties a b) (equal-including-properties a c)))", "(t nil)"),
+            // Cyclic property values (cyclic list + self-referential string).
+            ("(let ((a (copy-sequence \"x\")) (b (copy-sequence \"x\")) (c1 (list 1)) (c2 (list 1)))
+                (setcdr c1 c1) (setcdr c2 c2)
+                (put-text-property 0 1 'cyc c1 a) (put-text-property 0 1 'cyc c2 b)
+                (put-text-property 0 1 'self a a) (put-text-property 0 1 'self b b)
+                (equal-including-properties a b))", "t"),
+            // Depth budget preserved through string property values.
+            ("(let ((a (copy-sequence \"x\")) (b (copy-sequence \"x\")) (v1 1) (v2 1) (i 0))
+                (while (< i 210) (setq v1 (vector v1) v2 (vector v2) i (1+ i)))
+                (put-text-property 0 1 'deep v1 a) (put-text-property 0 1 'deep v2 b)
+                (condition-case nil (equal-including-properties a b) (error 'overflow)))", "overflow"),
+            // Cross-mode seen-set isolation (vector): plain-equal property value
+            // at depth > 10 must not poison outer equal-including-properties.
+            ("(let* ((z1 (copy-sequence \"z\"))
+                     (inner1 (progn (put-text-property 0 1 'face 'bold z1) (vector z1)))
+                     (inner2 (vector \"z\"))
+                     (s1 (copy-sequence \"x\"))
+                     (s2 (copy-sequence \"x\"))
+                     (a (progn (put-text-property 0 1 'p inner1 s1) (put-text-property 0 1 'p inner2 s2) (vector s1 inner1)))
+                     (b (vector s2 inner2))
+                     (i 0))
+                (while (< i 11) (setq a (vector a) b (vector b) i (1+ i)))
+                (equal-including-properties a b))", "nil"),
+            // Cross-mode seen-set isolation (list): same repro with nested lists.
+            ("(let* ((z1 (copy-sequence \"z\"))
+                     (inner1 (progn (put-text-property 0 1 'face 'bold z1) (list z1)))
+                     (inner2 (list \"z\"))
+                     (s1 (copy-sequence \"x\"))
+                     (s2 (copy-sequence \"x\"))
+                     (a (progn (put-text-property 0 1 'p inner1 s1) (put-text-property 0 1 'p inner2 s2) (list s1 inner1)))
+                     (b (list s2 inner2))
+                     (i 0))
+                (while (< i 11) (setq a (list a) b (list b) i (1+ i)))
+                (equal-including-properties a b))", "nil"),
+            // Property values start at depth 0 (matching GNU compare_string_intervals),
+            // so 199 outer vectors + 1-deep property value does not falsely overflow.
+            ("(let* ((s1 (copy-sequence \"x\"))
+                     (s2 (copy-sequence \"x\"))
+                     (a (progn (put-text-property 0 1 'p (vector 1) s1) s1))
+                     (b (progn (put-text-property 0 1 'p (vector 1) s2) s2))
+                     (i 0))
+                (while (< i 199) (setq a (vector a) b (vector b) i (1+ i)))
+                (equal-including-properties a b))", "t"),
+        ] {
+            assert_eq!(vm.eval_source(form).unwrap().display().unwrap(), expected, "{form}");
+        }
+    }
+
+    #[test]
+    fn equal_including_properties_quits_on_10k_runs_and_honors_inhibit_and_hash() {
+        let mut vm = Vm::new();
+        let signal = Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        vm.eval_source("(defvar eip-s1 (make-string 10000 ?a))").unwrap();
+        vm.eval_source("(defvar eip-s2 (make-string 10000 ?a))").unwrap();
+        vm.eval_source("(let ((i 0)) (while (< i 10000) (let ((f (if (= 0 (% i 2)) 'a 'b))) (put-text-property i (1+ i) 'face f eip-s1) (put-text-property i (1+ i) 'face f eip-s2)) (setq i (1+ i))))").unwrap();
+        let s1 = vm.eval_source_raw("eip-s1").unwrap();
+        let s2 = vm.eval_source_raw("eip-s2").unwrap();
+        let subr = vm.eval_source_raw("(symbol-function 'equal-including-properties)").unwrap();
+        let crate::prim::Body::Leaf(f) = crate::prim::generated(subr).unwrap().body else { panic!("leaf") };
+        let quit = vm.intern("quit");
+        assert!(signal.interrupt());
+        assert!(matches!(vm.equal_including_properties_polled(s1, s2), Err(HashFault::Stopped)));
+        // Unpolled path (used by hash tables) always completes.
+        assert_eq!(vm.equal_including_properties(s1, s2).ok(), Some(true));
+        // Primitive quits via Leaf::native_poll.
+        let outcome = f(&mut crate::prim::Leaf::new(&mut vm), &[s1, s2]);
+        assert!(matches!(outcome, Err(crate::prim::Fault::Signal(cond, _)) if cond == quit));
+        assert!(!signal.due());
+        // Under inhibit-quit it finishes and keeps the press pending.
+        vm.eval_source("(setq inhibit-quit t)").unwrap();
+        assert!(signal.interrupt());
+        assert_eq!(f(&mut crate::prim::Leaf::new(&mut vm), &[s1, s2]).ok(), Some(crate::Value::TRUE));
+        assert!(signal.due());
     }
 }

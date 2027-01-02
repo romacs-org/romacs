@@ -137,10 +137,7 @@ tree has not read it, or found it gone."
 
 (defun romacs-mail-tree--names ()
   "The messages known to be in the thread, by any of which it is asked for."
-  (let ((names (delete-dups `(,romacs-mail-tree--thread-id
-                              ,@(mapcar #'romacs-mail-name romacs-mail-tree--rows)
-                              ,@(when-let* ((row (plist-get (cdr (romacs-desktop-view-recipe)) :row))) (list row))))))
-    (if (cdr names) (vconcat names) (car names))))
+  (romacs-mail-desktop-thread-names romacs-mail-tree--thread-id romacs-mail-tree--rows))
 
 (defun romacs-mail-tree--fetch (&optional first)
   "Select the opening row on FIRST or a refresh replacing that fetch."

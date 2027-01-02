@@ -4310,9 +4310,11 @@ extension of the given file name, and finally on the variable
 		(table (org-table-to-lisp)))
 	    (unless (fboundp transform)
 	      (user-error "No such transformation function %s" transform))
-            (with-temp-file file
-              (insert (funcall transform table params) "\n"))
-	    (message "Export done."))
+            (with-temp-buffer
+              (insert (funcall transform table params) "\n")
+              (org-with-output file
+                (write-region nil nil file nil 0)
+                (message "Export done."))))
 	(user-error "TABLE_EXPORT_FORMAT invalid")))))
 
 ;;;###autoload
@@ -5340,7 +5342,9 @@ conflicting binding to this key outside `orgtbl-mode'."
 If the cursor is in a table looking at whitespace, the whitespace is
 overwritten, and the table is not marked as requiring realignment."
   (interactive "p")
-  (if (and (org-at-table-p)
+  ;; A byte buffer may refuse the character: change nothing before that.
+  (if (and enable-multibyte-characters
+	   (org-at-table-p)
 	   (or
 	    (and org-table-auto-blank-field
 		 (member last-command
@@ -5365,6 +5369,8 @@ overwritten, and the table is not marked as requiring realignment."
 			      (cdr (assoc last-command-event function-key-map)))
 			 (vector last-command-event)))
 		    'self-insert-command)))
+      ;; In a byte buffer another command, such as an electric one, replaces
+      ;; the selection if it inserts by `self-insert-command', or keeps it.
       (call-interactively cmd)
       (if (and org-self-insert-cluster-for-undo
 	       (eq cmd 'self-insert-command))

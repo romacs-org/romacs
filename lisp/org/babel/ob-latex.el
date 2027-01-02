@@ -211,11 +211,11 @@ This function is called by `org-babel-execute-src-block'."
 	                     tmp-pdf
                              (list org-babel-latex-pdf-svg-process)
                              extension err-msg log-buf)))
-              (rename-file img-out out-file t))))
+              (org-with-output out-file (rename-file img-out out-file t)))))
          ((string-suffix-p ".tikz" out-file)
-	  (when (file-exists-p out-file) (delete-file out-file))
-	  (with-temp-file out-file
-	    (insert body)))
+          (org-with-output out-file
+            (when (file-exists-p out-file) (delete-file out-file))
+            (with-temp-file out-file (insert body))))
 	 ((and (string= "html" extension)
 	       (executable-find org-babel-latex-htlatex))
 	  ;; TODO: this is a very different way of generating the
@@ -241,22 +241,13 @@ This function is called by `org-babel-execute-src-block'."
 		     "\\begin{document}"
 		     body
 		     "\\end{document}")))
-	  (when (file-exists-p out-file) (delete-file out-file))
 	  (let ((default-directory (file-name-directory tex-file)))
 	    (shell-command (format "%s %s" org-babel-latex-htlatex tex-file)))
-	  (cond
-	   ((file-exists-p (concat (file-name-sans-extension tex-file) "-1.svg"))
-	    (if (string-suffix-p ".svg" out-file)
-		(progn
-		  (shell-command "pwd")
-                  (rename-file (concat (file-name-sans-extension tex-file) "-1.svg")
-                               out-file t))
-	      (error "SVG file produced but HTML file requested")))
-	   ((file-exists-p (concat (file-name-sans-extension tex-file) ".html"))
-	    (if (string-suffix-p ".html" out-file)
-                (rename-file (concat (file-name-sans-extension tex-file) ".html")
-                             out-file t)
-              (error "HTML file produced but SVG file requested")))))
+          (let ((html (concat (file-name-sans-extension tex-file) ".html")))
+            (when (file-exists-p (concat (file-name-sans-extension tex-file) "-1.svg"))
+              (error "SVG file produced but HTML file requested"))
+            (when (file-exists-p html)
+              (org-with-output out-file (rename-file html out-file t)))))
 	 ((or (string= "pdf" extension) imagemagick)
 	  (with-temp-file tex-file
 	    (require 'ox-latex)
@@ -293,11 +284,10 @@ This function is called by `org-babel-execute-src-block'."
 		 (concat "\n\\begin{document}\n\\begin{preview}\n" body
 			 "\n\\end{preview}\n\\end{document}\n")
 	       (concat "\n\\begin{document}\n" body "\n\\end{document}\n"))))
-          (when (file-exists-p out-file) (delete-file out-file))
 	  (let ((transient-pdf-file (org-babel-latex-tex-to-pdf tex-file)))
 	    (cond
 	     ((string= "pdf" extension)
-	      (rename-file transient-pdf-file out-file))
+	      (org-with-output out-file (rename-file transient-pdf-file out-file t)))
 	     (imagemagick
 	      (org-babel-latex-convert-pdf
 	       transient-pdf-file out-file im-in-options im-out-options)
@@ -316,7 +306,9 @@ and IM-OUT-OPTIONS are the output file options."
   (let ((cmd (concat "convert " im-in-options " " pdffile " "
 		     im-out-options " " out-file)))
     (message "Converting pdffile file %s..." cmd)
-    (shell-command cmd)))
+    (org-with-output out-file
+      (when (file-exists-p out-file) (delete-file out-file))
+      (shell-command cmd))))
 
 (defun org-babel-latex-tex-to-pdf (file)
   "Generate a pdf file according to the contents FILE."

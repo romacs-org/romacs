@@ -89,8 +89,17 @@ impl CodingToken {
 
 /// A non-ASCII charset's start, end and id. Token decoders count characters.
 /// Conversion results and direct decoders count bytes.
-type CharsetRun = (usize, usize, usize);
+pub(super) type CharsetRun = (usize, usize, usize);
 pub(super) type Decoded = (Vec<CodingToken>, Vec<CharsetRun>);
+
+/// Only ISO-2022 reads source properties. File writes already have byte
+/// bounds, while `encode-coding-region` has Lisp character positions.
+#[derive(Clone, Copy)]
+pub(super) enum EncodeFrom {
+    String(Value),
+    BufferBytes { start: usize, end: usize },
+    Region { from: i64, to: i64 },
+}
 
 /// Items a conversion's pass takes between two looks at the quit probe.
 pub(super) const CHUNK: usize = 1 << 14;
@@ -190,7 +199,18 @@ impl Leaf<'_> {
         Ok(source)
     }
 
+    pub(crate) fn coding_encode_region(&mut self, text: Value, coding: Value, from: i64, to: i64) -> Out {
+        self.coding_convert_input(text, coding, Value::TRUE, Value::NIL, Some(EncodeFrom::Region { from, to }))
+    }
+
     pub(crate) fn coding_convert_string(&mut self, string: Value, coding: Value, nocopy: Value, buffer: Value, encode: bool) -> Out {
+        self.coding_convert_input(string, coding, nocopy, buffer, encode.then_some(EncodeFrom::String(string)))
+    }
+
+    fn coding_convert_input(
+        &mut self, string: Value, coding: Value, nocopy: Value, buffer: Value, encoding: Option<EncodeFrom>,
+    ) -> Out {
+        let encode = encoding.is_some();
         let source = self.coding_input(string)?;
         self.check_symbol(coding)?;
         let last = self.intern("last-coding-system-used");
@@ -210,7 +230,9 @@ impl Leaf<'_> {
             let chars = source.bytes.len();
             return Ok(self.make_multibyte_string(source.bytes, chars, true));
         }
-        self.coding_converted(system, source.view(), buffer, encode)
+        let result = self.coding_converted_inner(system, source.view(), buffer, encoding, None, Origin::General)?;
+        self.store_variable_named("last-coding-system-used", result.coding)?;
+        Ok(result.text)
     }
 
     /// File reads need the detector's NUL and EOL decision even for ASCII.
@@ -228,22 +250,14 @@ impl Leaf<'_> {
             } else { coding };
             return Ok((string, name));
         }
-        let result = self.coding_converted_inner(system, source.view(), Value::NIL, false, None, Origin::File)?;
+        let result = self.coding_converted_inner(system, source.view(), Value::NIL, None, None, Origin::File)?;
         Ok((result.text, result.coding))
-    }
-
-    /// SOURCE converted by SYSTEM, or by the one it detects, into a new
-    /// string, with `last-coding-system-used` set.
-    fn coding_converted(&mut self, system: StringCoding, source: StrView<'_>, buffer: Value, encode: bool) -> Out {
-        let result = self.coding_converted_inner(system, source, buffer, encode, None, Origin::General)?;
-        self.store_variable_named("last-coding-system-used", result.coding)?;
-        Ok(result.text)
     }
 
     pub(super) fn coding_converted_stream(
         &mut self, system: StringCoding, source: StrView<'_>, stream: coding_safe::StreamPass,
     ) -> R<(Value, coding_safe::StreamPass)> {
-        let result = self.coding_converted_inner(system, source, Value::NIL, false, Some(stream), Origin::General)?;
+        let result = self.coding_converted_inner(system, source, Value::NIL, None, Some(stream), Origin::General)?;
         self.store_variable_named("last-coding-system-used", result.coding)?;
         Ok((result.text, result.stream.unwrap_or(stream)))
     }
@@ -253,14 +267,14 @@ impl Leaf<'_> {
         mut system: StringCoding,
         source: StrView<'_>,
         buffer: Value,
-        encode: bool,
+        encoding: Option<EncodeFrom>,
         stream: Option<coding_safe::StreamPass>,
         origin: Origin,
     ) -> R<Converted> {
         let stop = if source.bytes.len() > CHUNK { self.native_stop() } else { crate::quit::NativeStop::never() };
         let mut pass = Pass { origin, stream, ..Pass::new(stop) };
         loop {
-            let conversion = self.coding_convert(system, source, encode, &mut pass).map_err(|fault| {
+            let conversion = self.coding_convert(system, source, encoding, &mut pass).map_err(|fault| {
                 if origin == Origin::File && matches!(&fault, Fault::Error(message) if message.starts_with(UNSUPPORTED_CODING))
                     && let Ok(name) = self.symbol_name(system.name) {
                     return Fault::unsupported(format_args!("insert-file-contents decoding with {name}"));
@@ -335,8 +349,9 @@ impl Leaf<'_> {
     }
 
     pub(super) fn coding_convert(&mut self, system: StringCoding,
-        source: StrView<'_>, encode: bool, pass: &mut Pass,
+        source: StrView<'_>, encoding: Option<EncodeFrom>, pass: &mut Pass,
     ) -> ConversionResult {
+        let encode = encoding.is_some();
         let kind = self.vector_get(system.attrs, Value::expect_fixnum(3))?;
         let utf8 = kind == self.intern("utf-8");
         // Valid UTF-8 without CR already has the buffer's representation.
@@ -380,7 +395,7 @@ impl Leaf<'_> {
         }
         let codec = self.coding_codec(kind)?;
         self.coding_plain_required(system.attrs)?;
-        if encode { self.coding_encode_tokens(system, codec, bom, tokens, pass) }
+        if let Some(from) = encoding { self.coding_encode_tokens(system, codec, bom, tokens, from, pass) }
         else { self.coding_decode_tokens(system, codec, bom, tokens, pass) }
     }
 
@@ -479,7 +494,7 @@ impl Leaf<'_> {
     }
 
     fn coding_encode_tokens(&mut self, system: StringCoding,
-        codec: Codec, bom: Value, tokens: Vec<CodingToken>, pass: &mut Pass,
+        codec: Codec, bom: Value, tokens: Vec<CodingToken>, from: EncodeFrom, pass: &mut Pass,
     ) -> ConversionResult {
         let attrs = system.attrs;
         let mode = self.coding_eol_mode(system);
@@ -490,7 +505,7 @@ impl Leaf<'_> {
         match codec {
             Codec::Utf16 => self.coding_encode_utf16(attrs, bom, &tokens, mode, &mut bytes, pass)?,
             Codec::Charset => self.coding_encode_charset(attrs, &tokens, &mut bytes, pass)?,
-            Codec::Iso2022 => bytes = self.coding_encode_iso_2022(attrs, &tokens, mode == 2, pass)?,
+            Codec::Iso2022 => bytes = self.coding_encode_iso_2022(attrs, &tokens, from, mode, pass)?,
             Codec::Mule => bytes = self.coding_encode_emacs_mule(attrs, &tokens, pass)?,
             Codec::ShiftJis | Codec::Big5 => bytes = self.coding_encode_double(attrs, &tokens, codec == Codec::ShiftJis, pass)?,
             Codec::Utf8 | Codec::Raw => {
@@ -620,14 +635,16 @@ impl Leaf<'_> {
         Ok(acc)
     }
 
-    /// coding.c `decode_coding_utf_16`: 16-bit units in the coding system's
-    /// byte order after an optional BOM; a surrogate pair is one character,
-    /// a broken one yields its two bytes as characters (and, as in GNU, a
-    /// non-surrogate after it leaves the high half pending); an odd final
-    /// byte stays a raw byte and a final pending high surrogate is dropped.
+    /// Keep lone surrogates as code units. An odd high byte is a raw
+    /// character that strict writes refuse. Refuse an odd ASCII byte here
+    /// before it becomes indistinguishable from a complete ASCII unit.
     fn coding_decode_utf16(&mut self, attrs: Value, bom: Value, tokens: &[CodingToken], pass: &mut Pass) -> R<Vec<CodingToken>> {
         let big = self.vector_get(attrs, Value::expect_fixnum(25))? == self.intern("big");
-        Ok(coding_safe::decode_utf16_tokens(tokens, big, bom == Value::TRUE, pass))
+        coding_safe::decode_utf16_tokens(tokens, big, bom == Value::TRUE, pass)
+            .map_err(|byte| Fault::Error(format!(
+                "Incomplete UTF-16 code unit at end of input (#x{byte:02X}). \
+                 Use find-file-literally or no-conversion to visit the raw bytes."
+            )))
     }
 
     /// coding.c `encode_coding_utf_16`: a BOM unless the system has none,

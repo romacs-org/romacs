@@ -164,17 +164,24 @@ that would signal.  APPEND, VISIT and LOCKNAME help choose the coding system."
     (romacs--write-region-bytes start end filename append visit lockname)))
 
 (defun romacs-remote--write-region (start end filename &optional append visit lockname mustbenew)
-  "Stream buffer region START..END directly to remote FILENAME."
-  (let* ((expanded (expand-file-name filename))
+  "Stream buffer region START..END directly to remote FILENAME.
+A new file gets the modes of a `default-file-modes' that is its owner's alone.
+The umask of the host, set when the connection began, makes any other.
+A file that appears between the look for it and the write gets those modes."
+  (let* ((modes (default-file-modes)) ; first: another turn may change them in a wait
+         (private (zerop (logand modes #o077)))
+         (expanded (expand-file-name filename))
+         (existing (and (or mustbenew private) (romacs-remote--visited-attributes expanded)))
          (offset (and (integerp append) append))
          (append-flag (and append (not (integerp append)))))
-    (when (and mustbenew (romacs-remote--visited-attributes expanded)
+    (when (and mustbenew existing
                (or (eq mustbenew 'excl)
                    (not (y-or-n-p (romacs-icons-question 'delete (format "File %s exists; overwrite? " expanded))))))
       (signal 'file-already-exists (list "File exists" expanded)))
     (let* ((bytes (romacs-remote--encode-region start end expanded append visit lockname))
            (used last-coding-system-used)
-           (res (romacs--remote-write-file expanded bytes offset append-flag (and (not append) (null offset))))
+           (res (romacs--remote-write-file expanded bytes offset append-flag (and (not append) (null offset))
+                                           (and private (not existing) (logand modes #o666))))
            (attr (cdr res)))
       ;; The caller publishes the visited name and clean flag.  This
       ;; write may only have produced a temporary file for a rename.
@@ -371,14 +378,21 @@ FILE goes into NEWNAME when that is a directory name."
     (romacs--remote-symlink target link (romacs-remote--replace-p link ok-if-already-exists))))
 
 (defun romacs-remote--file-local-copy (filename)
-  "Stream remote FILENAME to a local temporary file and return its path."
+  "Copy remote FILENAME verbatim to a local temporary file.
+Return its path.  The caller is responsible for deleting it."
   (let* ((expanded (expand-file-name filename))
          (ext (file-name-extension expanded t))
-         (tmp (make-temp-file "romacs-remote-" nil ext))
-         (res (romacs--remote-read-file expanded))
-         (coding-system-for-write 'no-conversion))
-    (write-region (car res) nil tmp nil 'silent)
-    tmp))
+         (bytes (car (romacs--remote-read-file expanded)))
+         tmp ok)
+    (unwind-protect
+        (progn
+          (setq tmp (make-temp-file "romacs-remote-" nil ext))
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region bytes nil tmp nil 'silent))
+          (setq ok t)
+          tmp)
+      (when (and tmp (not ok))
+        (ignore-errors (delete-file tmp))))))
 
 (defun romacs-remote--load (file &optional noerror nomessage nosuffix must-suffix)
   "Load remote Lisp FILE by streaming it into a temporary local copy."

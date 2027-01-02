@@ -120,21 +120,9 @@ fn extract_strings(data: &[u8]) -> Vec<&[u8]> {
 /// Extract lines from XPM2 format (plain text, no C wrapper).
 fn extract_xpm2_lines(data: &[u8]) -> Vec<&[u8]> {
     data.split(|&byte| byte == b'\n')
-        .map(trim_bytes)
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
         .filter(|line| !line.is_empty() && !line.starts_with(b"!"))
         .collect()
-}
-
-fn trim_bytes(b: &[u8]) -> &[u8] {
-    let start = b
-        .iter()
-        .position(|&c| c != b' ' && c != b'\t' && c != b'\r')
-        .unwrap_or(b.len());
-    let end = b
-        .iter()
-        .rposition(|&c| c != b' ' && c != b'\t' && c != b'\r')
-        .map_or(start, |p| p + 1);
-    &b[start..end]
 }
 
 type ColorTable<'a> = HashMap<&'a [u8], [u8; 4]>;

@@ -82,6 +82,7 @@ const LONG: &[(&str, &str)] = &[
     ("digest.rs", "fn pbkdf2_block<"),
     ("tails.rs", "fn reversed_characters<"),
     ("prim/leaf/subst_char.rs", "fn find_subst_hits("),
+    ("prim/leaf/subst_char.rs", "fn build_subst_piece("),
     ("prim/leaf/subst_char.rs", "pub fn subst_char_write("),
     ("prim/leaf/width.rs", "fn bytes_width("),
     ("prim/leaf/width.rs", "fn multibyte_width("),

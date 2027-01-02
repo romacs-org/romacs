@@ -435,18 +435,18 @@ Calls REPORT-FN directly.  Requires tidy."
 
 ;;;###autoload
 (define-derived-mode mhtml-ts-mode html-ts-mode
-  '("HTML+" (:eval (let ((lang (treesit-language-at (point))))
-                     (cond ((eq lang 'html) "")
-                           ((eq lang 'javascript) "JS")
-                           ((eq lang 'css) "CSS")))))
+  '("HTML+" (:eval (when treesit-primary-parser
+                     (pcase (treesit-language-at (point))
+                       ('javascript "JS")
+                       ('css "CSS")))))
   "Major mode for editing HTML with embedded JavaScript and CSS.
 Powered by tree-sitter."
-  (if (not (and
-            (treesit-ensure-installed 'html)
-            (treesit-ensure-installed 'javascript)
-            (treesit-ensure-installed 'css)))
+  ;; Only add embedded languages if html-ts-mode set up its parser.
+  (when treesit-primary-parser
+    (unless (and (treesit-ensure-installed 'javascript)
+                 (treesit-ensure-installed 'css))
       (error "Tree-sitter parsers for HTML isn't available.  You can
-    install the parsers with M-x `mhtml-ts-mode-install-parsers'")
+    install the parsers with M-x `mhtml-ts-mode-install-parsers'"))
 
     ;; When an language is embedded, you should initialize some variable
     ;; just like it's done in the original mode.
@@ -472,9 +472,6 @@ Powered by tree-sitter."
     ;; jsdoc is a local parser, don't create a parser for it.
     (treesit-parser-create 'css)
     (treesit-parser-create 'javascript)
-
-    ;; Multi-language modes must set the  primary parser.
-    (setq-local treesit-primary-parser (treesit-parser-create 'html))
 
     (setq-local treesit-range-settings mhtml-ts-mode--range-settings)
 

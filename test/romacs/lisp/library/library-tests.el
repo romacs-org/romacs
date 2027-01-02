@@ -983,7 +983,7 @@ Also when the finished one is still open."
                      (lambda (list)
                        (when (member "mine" list) (sqlite-execute other "UPDATE items SET path = path || '.moved'"))
                        (funcall tags list))))
-            (library-tag id '("mine") nil))
+            (library-tag id '("mine") '("old")))
         (sqlite-close other))
       (should (member "mine" (plist-get (library-item id) :tags)))
       (library-tag id nil '("mine"))
