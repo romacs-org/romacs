@@ -52,7 +52,7 @@ Its files go to `dir', a directory of its own."
        (with-temp-buffer ; Neutral: a draft has hooks of its own, and a test would bind those.
          (let* ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
                 (romacs-mail-accounts ,accounts) (romacs-mail-saved-searches nil)
-                (romacs-mail--conn nil) (romacs-agent-mail--free-slots nil)
+                (romacs-mail--conn nil) (romacs-mail-api-free-slots nil)
                 (romacs-mcp--active nil) (romacs-mcp--deferred nil)
                 (romacs-agent-mail-lifecycle-tests--asked nil) (romacs-agent-mail-lifecycle-tests--drafts nil)
                 (message-auto-save-directory nil) (inhibit-message t) (message-generate-new-buffers 'unsent)
@@ -93,7 +93,7 @@ Its files go to `dir', a directory of its own."
   "All of DRAFT that a call that fails must leave as it was."
   (with-current-buffer draft
     (list (buffer-string) (buffer-modified-p) message-sent-message-via
-          (append (romacs-agent-mail--compose-attachments draft) nil))))
+          (append (romacs-mail-api-compose-attachments draft) nil))))
 
 (ert-deftest romacs-agent-mail-lifecycle-a-draft-is-sent-as-it-is-or-not-at-all ()
   "Whoever names a draft and other recipients is told so.  The draft's own got it."
@@ -275,7 +275,7 @@ own.  It neither writes in the user's nor ends it."
         (ert-info (mode :prefix "Mode: ")
           (setq romacs-agent-mail-lifecycle-tests--drafts nil)
           (should (equal '(error "No such mode")
-                         (should-error (romacs-agent-mail--build-compose mode (romacs-mcp--object "to" "a@example.org") mail))))
+                         (should-error (romacs-mail-api-build-compose mode (romacs-mcp--object "to" "a@example.org") mail))))
           (should (length= romacs-agent-mail-lifecycle-tests--drafts 1))
           (should-not (cl-some #'buffer-live-p romacs-agent-mail-lifecycle-tests--drafts)))))))
 
@@ -293,7 +293,7 @@ own.  It neither writes in the user's nor ends it."
 (defun romacs-agent-mail-lifecycle-tests--live (address)
   "The live drafts to ADDRESS as (TEXT MODIFIED UNDO), UNDO if it can be undone."
   (cl-loop for draft in romacs-agent-mail-lifecycle-tests--drafts
-           for said = (and (buffer-live-p draft) (romacs-agent-mail--compose-summary draft))
+           for said = (and (buffer-live-p draft) (romacs-mail-api-compose-summary draft))
            when (and said (equal address (gethash "to" said)))
            collect (list (gethash "body" said) (buffer-modified-p draft)
                          (and (buffer-local-value 'buffer-undo-list draft) t))))
@@ -338,8 +338,8 @@ that `message' would go on in for it."
       (pcase-dolist (`(,mode ,to ,subject) '(("reply" "original@example.org" "Re: Plans") ("reply_all" "original@example.org" "Re: Plans")
                                              ("forward" :null "[original@example.org] Plans")))
         (ert-info (mode :prefix "Mode: ")
-          (let ((said (romacs-agent-mail--compose-summary
-                       (romacs-agent-mail--build-compose mode (romacs-mcp--object "body" "Mine.") mail))))
+          (let ((said (romacs-mail-api-compose-summary
+                       (romacs-mail-api-build-compose mode (romacs-mcp--object "body" "Mine.") mail))))
             (should (equal (list to subject) (list (gethash "to" said) (gethash "subject" said))))
             (should (equal '(("Not saved." t t)) (romacs-agent-mail-lifecycle-tests--live "side@example.org")))
             (romacs-agent-mail-lifecycle-tests--end-drafts)))))))
@@ -386,8 +386,8 @@ It is asked for nothing else, and says that it went."
                  (message-required-mail-headers `(Organization ,@(when (eq option 'x-note) `((X-Note . ,stray))) ,@message-required-mail-headers)))
             (write-region "From: original@example.org\nTo: me@example.org\nSubject: Plans\n\nAs agreed.\n" nil file nil 'silent)
             (cl-progv (list option) (list stray)
-              (let ((said (romacs-agent-mail--compose-summary
-                           (romacs-agent-mail--build-compose
+              (let ((said (romacs-mail-api-compose-summary
+                           (romacs-mail-api-build-compose
                             mode (if (equal mode "compose") (romacs-mcp--object "to" "original@example.org") (romacs-mcp--object)) mail))))
                 (should (equal (if (equal mode "forward") :null "original@example.org") (gethash "to" said)))))
             (should (equal before (romacs-agent-mail-lifecycle-tests--state saved)))))))))
@@ -396,7 +396,7 @@ It is asked for nothing else, and says that it went."
   "Also where a hook goes to another as it is sent."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
     (let* ((saved (romacs-agent-mail-lifecycle-tests--saved dir)) (before (romacs-agent-mail-lifecycle-tests--state saved))
-           (draft (romacs-agent-mail--build-compose "compose" (romacs-mcp--object "to" "original@example.org" "body" "My words."))) (sent nil))
+           (draft (romacs-mail-api-build-compose "compose" (romacs-mcp--object "to" "original@example.org" "body" "My words."))) (sent nil))
       (with-current-buffer draft
         (add-hook 'message-send-hook (romacs-agent-mail-lifecycle-tests--stray saved nil) nil t)
         (setq-local message-send-mail-function (lambda () (push (buffer-string) sent)))
@@ -412,13 +412,13 @@ can go elsewhere too.  So can the mode of a draft that comes back unsent."
     (let* ((saved (romacs-agent-mail-lifecycle-tests--saved dir)) (before (romacs-agent-mail-lifecycle-tests--state saved))
            (file (expand-file-name "mail" dir)))
       (let* ((message-signature `(progn (set-buffer ,saved) "Me, signed."))
-             (draft (romacs-agent-mail--build-compose "compose" (romacs-mcp--object "to" "original@example.org"))))
+             (draft (romacs-mail-api-build-compose "compose" (romacs-mcp--object "to" "original@example.org"))))
         (should (string-suffix-p "-- \nMe, signed.\n" (with-current-buffer draft (buffer-string)))))
       (write-region "From: original@example.org\nTo: me@example.org\nSubject: Plans\n\nAs agreed.\n" nil file nil 'silent)
       (let* ((message-simplify-subject-functions (list (lambda (subject) (set-buffer saved) subject)))
              (message-indent-citation-function (romacs-agent-mail-lifecycle-tests--stray saved nil))
-             (said (romacs-agent-mail--compose-summary
-                    (romacs-agent-mail--build-compose "reply" (romacs-mcp--object) (romacs-mcp--object "mail" "o@example.org" "path" file "tags" [])))))
+             (said (romacs-mail-api-compose-summary
+                    (romacs-mail-api-build-compose "reply" (romacs-mcp--object) (romacs-mcp--object "mail" "o@example.org" "path" file "tags" [])))))
         (should (equal '("original@example.org" "Re: Plans") (list (gethash "to" said) (gethash "subject" said))))
         (should (string-search "original@example.org writes:" (gethash "body" said))))
       (let* ((message-mode-hook (append message-mode-hook (list (romacs-agent-mail-lifecycle-tests--stray saved nil))))
@@ -431,7 +431,7 @@ can go elsewhere too.  So can the mode of a draft that comes back unsent."
   "What is kept of it for a retry and a restart is, whatever hook runs before."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
     (let ((saved (romacs-agent-mail-lifecycle-tests--saved dir))
-          (draft (romacs-agent-mail--build-compose "compose" (romacs-mcp--object "to" "original@example.org" "body" "My words."))))
+          (draft (romacs-mail-api-build-compose "compose" (romacs-mcp--object "to" "original@example.org" "body" "My words."))))
       (with-current-buffer draft
         (dolist (hook '(message-send-hook message-sent-hook))
           (add-hook hook (romacs-agent-mail-lifecycle-tests--stray saved nil) -95 t))
@@ -644,7 +644,7 @@ before the part comes it writes no file."
           (romacs-agent-mail-lifecycle-tests--reply "part" (romacs-mcp--object "path" part))
           (should-not (file-exists-p saved))
           ;; Too late rather than withdrawn, it is not said to be where it was not saved.
-          (should-not (romacs-agent-mail--attachment-result "a@example.org" (romacs-mcp--object "part" 2) part saved nil 9 #'ignore))
+          (should-not (romacs-mail-api-attachment-result "a@example.org" (romacs-mcp--object "part" 2) part saved nil 9 #'ignore))
           (when (eq slow 'file-directory-p) (should-not (file-exists-p (file-name-directory saved)))))))))
 
 (ert-deftest romacs-agent-mail-lifecycle-an-account-has-the-folders-of-now ()
@@ -756,7 +756,7 @@ but not taken to be all, whatever became of the other."
 (ert-deftest romacs-agent-mail-lifecycle-a-read-keeps-to-its-size ()
   "Once the bodies of one answer are as long as they may be, the next is empty."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
-    (let* ((long (make-string romacs-agent-mail--total-body-budget ?x))
+    (let* ((long (make-string romacs-mail-api-total-body-budget ?x))
            (call (romacs-agent-mail-lifecycle-tests--call "mail_read" "thread" "a@example.org" "max_body_chars" (* 2 (length long)))))
       (funcall (nth 2 (pop romacs-agent-mail-lifecycle-tests--asked))
                (romacs-mcp--object "messages" (vconcat (mapcar (lambda (body) (romacs-mcp--object "mail" "a@example.org" "body" body))
