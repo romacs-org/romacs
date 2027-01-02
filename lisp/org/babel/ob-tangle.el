@@ -198,15 +198,15 @@ replace contents otherwise."
     `(let* ((,path ,file)
             (,visited (find-buffer-visiting ,path))
             (,buffer (org-babel-find-file-noselect-refresh ,path)))
-       (if (buffer-modified-p ,buffer)
-           (with-temp-buffer
-             (setq default-directory (file-name-directory (expand-file-name ,path)))
-             (insert-file-contents (buffer-file-name ,buffer) t)
-             (normal-mode t)
-             ,@body)
-         (unwind-protect
-             (with-current-buffer ,buffer ,@body)
-           (unless ,visited (kill-buffer ,buffer)))))))
+       (unwind-protect
+           (if (buffer-modified-p ,buffer)
+               (with-temp-buffer
+                 (setq default-directory (file-name-directory (expand-file-name ,path)))
+                 (insert-file-contents (buffer-file-name ,buffer) t)
+                 (normal-mode t)
+                 ,@body)
+             (with-current-buffer ,buffer ,@body))
+         (unless ,visited (kill-buffer ,buffer))))))
 
 ;;;###autoload
 (defun org-babel-tangle-file (file &optional target-file lang-re)

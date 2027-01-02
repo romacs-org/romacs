@@ -3639,6 +3639,9 @@ wish to overrule other, higher priority settings."
                   (org-mode)
                   (dolist (s content) (org-paste-subtree 1 s))
                   (org-output-write-buffer file)
+                  (when-let* ((buffer (find-buffer-visiting file)))
+                    (with-current-buffer buffer
+                      (unless (buffer-modified-p) (revert-buffer t t t))))
                   (message "Org file written to %s" file)))
                ((member extension '("html" "htm"))
                 (org-require-package 'htmlize)

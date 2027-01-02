@@ -127,8 +127,8 @@
           (should (equal '("manual") (org-output-tests-kept))))
       (set-file-modes "locked" #o755))))
 
-(defun org-output-tests-with-edit (file write)
-  "Check that WRITE updates FILE and leaves the unsaved edit alone."
+(defun org-output-tests-with-edit (file write rewrite)
+  "Run WRITE with unsaved edits to FILE, then REWRITE with a clean visit."
   (org-output-tests-put file "old\n")
   (set-file-times file (seconds-to-time 1000000000))
   (let ((buffer (find-file-noselect file)))
@@ -138,34 +138,61 @@
           (ert-with-message-capture messages
             (funcall write)
             (let ((notice (car (last (split-string messages "\n" t)))))
-              (should (string-search file notice))
+              (should (string-search (file-name-nondirectory file) notice))
               (should (string-search "changed on disk" notice))))
           (should (buffer-live-p buffer))
           (should-not (verify-visited-file-modtime buffer))
           (with-current-buffer buffer
             (should (buffer-modified-p))
             (should (equal "draft old\n" (buffer-string))))
-          (should (equal '("old\n") (org-output-tests-kept))))
+          (should (equal '("old\n") (org-output-tests-kept)))
+          (with-current-buffer buffer (revert-buffer t t t))
+          (ert-with-message-capture messages
+            (funcall rewrite)
+            (should-not (string-search "Unsaved edits kept" messages)))
+          (with-current-buffer buffer
+            (should-not (buffer-modified-p))
+            (should (equal (buffer-string) (org-output-tests-get buffer-file-name)))))
       (when (buffer-live-p buffer)
         (with-current-buffer buffer (set-buffer-modified-p nil))
         (kill-buffer buffer)))))
 
 (ert-deftest org-output-post-tangle-keeps-unsaved-edits ()
   (org-output-tests-with
-    (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+    (make-directory "src")
+    (make-symbolic-link (expand-file-name "src") "alias")
+    (insert "#+begin_src emacs-lisp :tangle src/code.el\n42\n#+end_src\n")
     (let ((org-babel-pre-tangle-hook nil)
           (org-babel-post-tangle-hook
-           (list (lambda () (goto-char (point-max)) (insert ";; done\n") (save-buffer)))))
-      (org-output-tests-with-edit "code.el" #'org-babel-tangle)
-      (should (equal "42\n;; done\n" (org-output-tests-get "code.el"))))))
+           (list (lambda ()
+                   (should (derived-mode-p 'emacs-lisp-mode))
+                   (goto-char (point-max)) (insert ";; done\n") (save-buffer)))))
+      (org-output-tests-with-edit
+       "alias/code.el" #'org-babel-tangle
+       (lambda ()
+         (should (equal "42\n;; done\n" (org-output-tests-get "src/code.el")))
+         (goto-char (point-min)) (search-forward "42") (replace-match "43")
+         (org-babel-tangle)))
+      (should (equal "43\n;; done\n" (org-output-tests-get "src/code.el")))
+      (let ((find-file-hook (list (lambda () (insert ";; on visit\n")))))
+        (org-babel-tangle)
+        (should-not (find-buffer-visiting "src/code.el"))))))
 
 (ert-deftest org-output-agenda-keeps-unsaved-edits ()
   (org-output-tests-with
     (org-output-tests-put "agenda.org" "* TODO task\n")
     (let ((org-agenda-files (list (expand-file-name "agenda.org")))
           (org-agenda-custom-commands '(("x" "Tasks" alltodo "" nil ("view.org")))))
-      (org-output-tests-with-edit "view.org" #'org-store-agenda-views)
-      (should (string-match-p "TODO task" (org-output-tests-get "view.org"))))))
+      (org-output-tests-with-edit
+       "view.org" #'org-store-agenda-views
+       (lambda ()
+         (should (string-match-p "TODO task" (org-output-tests-get "view.org")))
+         (with-current-buffer (find-file-noselect "agenda.org")
+           (goto-char (point-min)) (insert "* TODO another\n") (save-buffer))
+         (save-window-excursion
+           (org-agenda nil "x")
+           (org-agenda-write (expand-file-name "view.org") t))))
+      (should (string-match-p "TODO another" (org-output-tests-get "view.org"))))))
 
 (ert-deftest org-output-unchanged-tangle-needs-no-storage ()
   (org-output-tests-with

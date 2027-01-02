@@ -124,7 +124,7 @@
       (let ((note (format "Org replaced %s, earlier version in %s" file copy)))
         (if (eq org-output--notes 'stream) (message "%s" note) (push note org-output--notes))))
     (when-let* (((listp org-output--notes))
-                (buffer (get-file-buffer file))
+                (buffer (find-buffer-visiting file))
                 ((buffer-modified-p buffer)))
       (cl-pushnew file org-output--edited :test #'equal))
     (org-output--record file after)))
