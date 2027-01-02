@@ -91,6 +91,7 @@ fn write_claiming(name: &str, pages: usize, claimed: usize) -> PathBuf {
 }
 
 /// Bytes this process has read through `read` and its kin, all threads.
+#[cfg(target_os = "linux")]
 fn bytes_read() -> u64 {
     let io = std::fs::read_to_string("/proc/self/io").expect("/proc/self/io");
     io.lines()
@@ -115,14 +116,18 @@ fn the_first_page_reads_one_branch_of_a_large_book() {
     let pages = 600;
     let path = write_book("large", pages);
     let engine = Engine::with_workers(1);
+    #[cfg(target_os = "linux")]
     let before = bytes_read();
     let lease = engine.lease(&path, None).expect("open");
     assert_eq!((lease.info().pages, lease.info().first_page), (600, COVER));
     assert_eq!(engine.labels(lease.info().id).expect("labels").len(), 600);
     assert_eq!(render_first(&engine, &path), 140);
-    let read = bytes_read() - before;
-    let every_page = (pages * SPACING) as u64;
-    assert!(read < every_page / 8, "open and page 1 read {read} bytes; every page object is {every_page}");
+    #[cfg(target_os = "linux")]
+    {
+        let read = bytes_read() - before;
+        let every_page = (pages * SPACING) as u64;
+        assert!(read < every_page / 8, "open and page 1 read {read} bytes; every page object is {every_page}");
+    }
     let sizes = engine.page_sizes(lease.info().id).expect("page sizes");
     assert_eq!((sizes.len(), sizes[0], sizes[1], sizes[599]), (600, COVER, LETTER, LETTER));
 }
