@@ -74,13 +74,14 @@ By default use the Occur target at the start of the row."
             (unless (zerop count)
               (format "  %s not written." (romacs-counted count "row"))))))
 
-(defun romacs-result-edit--change (expected text actual read-only)
+(defun romacs-result-edit--change (expected text actual read-only undoing)
   "Return the text to write, `current', or a reason to refuse the edit."
   ;; A lazy file visit can decode CRLF.  Mixed line endings retain the CR.
   (unless (string-suffix-p "\r" actual)
     (setq expected (string-remove-suffix "\r" expected)
           text (string-remove-suffix "\r" text)))
-  (cond ((equal text actual) 'current)
+  ;; Typing can briefly match an unrelated line left at the marker.
+  (cond ((and (equal text actual) (or undoing (equal expected actual))) 'current)
         (read-only 'read-only)
         ((equal expected actual) text)
         (t 'stale)))
@@ -106,7 +107,7 @@ By default use the Occur target at the start of the row."
         (goto-char (cdr row))
         (recenter line)
         (let* ((actual (buffer-substring-no-properties (pos-bol) (pos-eol)))
-               (change (romacs-result-edit--change (car row) text actual buffer-read-only))
+               (change (romacs-result-edit--change (car row) text actual buffer-read-only undo-in-progress))
                (inhibit-read-only nil))
           (pcase change
             ('read-only (message "Not written: the source buffer is read-only"))
@@ -127,11 +128,13 @@ By default use the Occur target at the start of the row."
             (when-let* ((row (get-text-property (pos-bol) 'romacs-result-row)))
               (unless undo-in-progress
                 (when-let* ((targets (get-text-property (pos-bol) 'occur-target)))
-                  (put-text-property beg end 'occur-target targets))
+                  (let ((inhibit-read-only t))
+                    (put-text-property beg end 'occur-target targets)))
                 ;; A multi-line yank into one row contributes its first line.
                 (save-excursion
                   (when (search-forward "\n" end t)
-                    (delete-region (1- (point)) end))))
+                    (let ((inhibit-read-only t))
+                      (delete-region (1- (point)) end)))))
               (beginning-of-line)
               (romacs-result-edit--write
                row (romacs-result-edit--text)

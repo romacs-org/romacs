@@ -110,6 +110,39 @@
          (should (= (marker-position tail) 13))
          (should (= 8 (with-selected-window (get-buffer-window src) (current-column)))))))))
 
+(ert-deftest occur-edit-kill-line-cannot-adopt-a-displaced-blank ()
+  (with-temp-buffer
+    (insert "one\nfoo a\n\nnext\n")
+    (occur-tests--edit
+     (current-buffer) "foo"
+     (lambda (src)
+       (with-current-buffer src
+         (goto-char (point-min)) (forward-line) (delete-region (point) (pos-bol 2)))
+       (forward-line) (search-forward ":")
+       (let ((kill-ring nil) (kill-ring-yank-pointer nil) (interprogram-cut-function nil) said)
+         (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
+           (kill-line) (insert "new text")
+           (should (equal (with-current-buffer src (buffer-string)) "one\n\nnext\n"))
+           (should (string-search "Not written" said))
+           (occur-cease-edit)
+           (should (string-search "1 row not written" said))))))))
+
+(ert-deftest occur-edit-yank-two-protected-rows ()
+  (with-temp-buffer
+    (insert "foo a\nfoo b\nfoo c\n")
+    (occur-tests--edit
+     (current-buffer) "foo"
+     (lambda (src)
+       (forward-line)
+       (let ((kill-ring nil) (kill-ring-yank-pointer nil)
+             (interprogram-cut-function nil) (interprogram-paste-function nil)
+             (first (buffer-substring-no-properties (point) (pos-eol))))
+         (copy-region-as-kill (point) (pos-bol 3))
+         (forward-line 2) (end-of-line) (yank)
+         (should (= (count-lines (point-min) (point-max)) 4))
+         (should (equal (with-current-buffer src (buffer-string))
+                        (concat "foo a\nfoo b\nfoo c" first "\n"))))))))
+
 (ert-deftest occur-edit-deleted-line ()
   (with-temp-buffer
     (insert "one\nfoo alpha\nthree\n")

@@ -27,7 +27,7 @@
   "Whether the row's text from START is still the line of MARKER."
   (when-let* ((source (grep-edit--source-line marker))
               (text (save-excursion (goto-char start) (buffer-substring-no-properties start (pos-eol)))))
-    (eq (romacs-result-edit--change text text source nil) 'current)))
+    (eq (romacs-result-edit--change text text source nil nil) 'current)))
 
 (defun grep-edit--prepare-buffer ()
   "Leave only the text of hits to edit, and give those their occur properties.
