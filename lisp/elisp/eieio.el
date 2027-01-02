@@ -90,10 +90,8 @@ Options added to EIEIO:
                         If a string, use as an error string if someone does
                         try to make an instance.
   :method-invocation-order
-                      - Control the method invocation order if there is
-                        multiple inheritance.  Valid values are:
-                         :breadth-first - The default.
-                         :depth-first
+                      - Accepted for compatibility.  The values :breadth-first,
+                        :depth-first and :c3 have no effect on method dispatch.
 
 Options in CLOS not supported in EIEIO:
 

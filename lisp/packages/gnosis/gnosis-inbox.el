@@ -903,10 +903,6 @@ edited, split or annotated commits after a crash before rewriting
         (when-let* ((id (gnosis-inbox--existing-id thema)))
           (list id)))))
 
-(defun gnosis-inbox--entry-existing-id (entry thema)
-  "Return the first stored ID already satisfying ENTRY's effective THEMA, or nil."
-  (car (gnosis-inbox--entry-existing-ids entry thema)))
-
 (defun gnosis-inbox--annotation (target thema)
   "Return THEMA as an edit of TARGET limited to its explanation.
 Signal `user-error' if THEMA changes any other field of TARGET, or does

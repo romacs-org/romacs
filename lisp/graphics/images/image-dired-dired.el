@@ -394,8 +394,9 @@ matching tag will be marked in the Dired buffer."
   (let* ((file-name (dired-get-filename))
          (dired-buf (buffer-name (current-buffer)))
          (image-count "")               ; TODO
-         (props (string-join (image-dired-list-tags file-name) ", "))
-         (comment (image-dired-get-comment file-name))
+         (record (gethash file-name (image-dired--metadata)))
+         (props (string-join (cdr record) ", "))
+         (comment (car record))
          (message-log-max nil))
     (if file-name
         (message "%s"

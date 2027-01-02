@@ -164,14 +164,6 @@ Optional argument FLATTEN, when non-nil, flattens the result."
 					"SELECT name FROM sqlite_master WHERE type = 'table'"))))
     (member (gnosis-sqlite--ident table) tables)))
 
-(defun gnosis--create-table (table &optional values)
-  "Create TABLE for VALUES."
-  (unless (gnosis-table-exists-p table)
-    (let ((sql (format "CREATE TABLE %s (%s)"
-		       (gnosis-sqlite--ident table)
-		       (gnosis-sqlite--compile-schema values))))
-      (gnosis-sqlite-execute (gnosis--ensure-db) sql))))
-
 (defun gnosis--drop-table (table)
   "Drop TABLE from `gnosis-db'."
   (gnosis-sqlite-execute (gnosis--ensure-db)

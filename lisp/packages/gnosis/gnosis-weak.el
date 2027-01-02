@@ -449,14 +449,6 @@ HELP is its tooltip text, computed when nil."
                         'help-echo (or help (gnosis-weak--mastery-help node))
                         'gnosis-mastery-node (plist-get node :node)))))
 
-(defun gnosis-weak--overlays (&optional beg end)
-  "Return weak-spot overlays between BEG and END, default the whole buffer.
-Ignore narrowing."
-  (save-restriction
-    (widen)
-    (seq-filter (lambda (ov) (overlay-get ov 'gnosis-weak))
-                (overlays-in (or beg (point-min)) (or end (point-max))))))
-
 (defun gnosis-weak--all-overlays (&optional beg end)
   "Return weak and mastery overlays between BEG and END, ignoring narrowing."
   (save-restriction
