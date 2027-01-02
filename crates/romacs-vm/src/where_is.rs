@@ -175,8 +175,9 @@ impl Bindings {
         Self(Cursor::new(map, false))
     }
     fn next(&mut self, cx: &mut Leaf<'_>) -> Faulty<Option<(Value, Value)>> {
+        let mut steps = Steps::default();
         loop {
-            match self.0.next(cx)? {
+            match self.0.next(cx, &mut steps)? {
                 Advance::Binding(event, binding) => return Ok(Some((event, if binding == Value::TRUE { Value::NIL } else { binding }))),
                 Advance::Load(_, symbol) => if self.0.decline_load() { return Err(Fault::Wrong("keymapp", symbol)); },
                 Advance::Done(_) => return Ok(None),

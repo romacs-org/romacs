@@ -449,9 +449,9 @@ impl Cursor {
     }
 
     /// The next step that needs its caller. Keymaps with no binding need none,
-    /// however many, so the frames that give the caller nothing poll here.
-    pub(super) fn next(&mut self, cx: &mut Leaf<'_>) -> Result<Advance, Fault> {
-        let mut steps = crate::quit::Steps::default();
+    /// however many, so the frames that give the caller nothing poll here, in
+    /// STEPS, which a caller that declines a load keeps for the next step.
+    pub(super) fn next(&mut self, cx: &mut Leaf<'_>, steps: &mut crate::quit::Steps) -> Result<Advance, Fault> {
         while let Some(frame) = self.stack.pop() {
             match frame {
                 MapFrame::Resolve { object, required } => {
@@ -482,7 +482,7 @@ impl Cursor {
                     self.stack.push(MapFrame::Advance(tail));
                 }
             }
-            cx.map_step(&mut steps)?;
+            cx.map_step(steps)?;
         }
         Ok(Advance::Done(self.result))
     }

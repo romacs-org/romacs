@@ -243,7 +243,7 @@ impl Leaf<'_> {
         // Out of the table while it steps, as a leaf, which cannot collect:
         // the walk needs the Leaf, and the table is the VM's.
         let Some((index, mut cursor)) = self.vm.map_cursors.take(value) else { return Err(Fault::Wrong("traversal-cursor-p", value)) };
-        let next = cursor.next(self);
+        let next = cursor.next(self, &mut crate::quit::Steps::default());
         self.vm.map_cursors.put(index, cursor);
         next
     }

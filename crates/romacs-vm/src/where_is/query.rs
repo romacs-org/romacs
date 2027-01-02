@@ -378,18 +378,22 @@ mod tests {
     }
 
     /// Nor do keymaps with no binding hold it off, which the walk meets a
-    /// billion times over here and gives nothing for.
+    /// billion times over here and gives nothing for, nor the autoloaded
+    /// parents it declines to load.
     #[test]
     fn a_press_ends_a_walk_that_finds_no_binding() {
         let mut vm = vm();
         let signal = vm.quit_signal();
-        let parts = vm.eval_source_raw("(let ((shared (lambda (levels) (let ((map (list 'keymap))) (while (> levels 0) (setq map (list 'keymap map map) levels (1- levels))) (list map)))))
-                                          (vector 1.5 (funcall shared 14) (funcall shared 30)))").unwrap();
-        let [definition, small, large] = Leaf::new(&mut vm).vector_values(parts).ok().expect("a vector")[..] else { panic!("three parts") };
-        let (found, polls) = count(None, || first_key(&mut vm, definition, small));
-        assert_eq!(found, Some(Vec::new()));
-        assert!(polls > 30, "{polls} polls while 32,768 keymaps are met");
-        assert_eq!(press(&signal, 30, || first_key(&mut vm, definition, large)), (None, 30));
+        vm.eval_source_raw("(fset 'auto (list 'autoload \"no-such-file\" nil nil 'keymap))").unwrap();
+        for leaf in ["(list 'keymap)", "(cons 'keymap 'auto)"] {
+            let parts = vm.eval_source_raw(&format!("(let ((shared (lambda (levels) (let ((map {leaf})) (while (> levels 0) (setq map (list 'keymap map map) levels (1- levels))) (list map)))))
+                                                       (vector 1.5 (funcall shared 14) (funcall shared 30)))")).unwrap();
+            let [definition, small, large] = Leaf::new(&mut vm).vector_values(parts).ok().expect("a vector")[..] else { panic!("three parts") };
+            let (found, polls) = count(None, || first_key(&mut vm, definition, small));
+            assert_eq!(found, Some(Vec::new()), "{leaf}");
+            assert!(polls > 30, "{polls} polls while 32,768 keymaps are met, {leaf} last");
+            assert_eq!(press(&signal, 30, || first_key(&mut vm, definition, large)), (None, 30), "{leaf}");
+        }
     }
 
     /// Nor do the symbols of a large index, looked over again when a function

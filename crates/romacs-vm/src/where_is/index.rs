@@ -51,7 +51,8 @@ struct Reads {
     names: Vec<Value>,
     /// The others: a command may be redefined, as long as it stays one.
     commands: Vec<Value>,
-    /// The keymaps, char-tables and symbols met.
+    /// The keymaps, vectors, char-tables, menu items and symbols met, each
+    /// read once however many refer to it.
     met: HashSet<u64>,
     /// The keymaps still to read.
     queue: Vec<Value>,
@@ -92,16 +93,20 @@ impl Reads {
     fn keymap(&mut self, map: Value) {
         if self.met.insert(map.0) { self.queue.push(map); }
     }
-    /// The list MAP, to its end or to the keymap it inherits from.
+    /// The list MAP, to its end or to the keymap it inherits from, and then,
+    /// as it does end, its elements.
     fn spine(&mut self, cx: &mut Leaf<'_>, wrappers: Wrappers, map: Value) -> Read {
-        let (mut tail, mut chain) = (map, Chain::new(map));
-        while let Some((element, rest)) = cx.pair(tail) {
+        let (mut tail, mut chain, first) = (map, Chain::new(map), self.cells.len());
+        while let Some((_, rest)) = cx.pair(tail) {
             self.step(cx)?;
             chain.advance(rest).map_err(|_| Halt::Unkept)?;
             self.cells.push(tail);
-            self.element(cx, wrappers, element)?;
             tail = rest;
             if cx.pair(tail).is_some_and(|(head, _)| cx.map_is_head(head)) { break; }
+        }
+        for cell in first..self.cells.len() {
+            self.step(cx)?;
+            if let Some((element, _)) = cx.pair(self.cells[cell]) { self.element(cx, wrappers, element)?; }
         }
         self.definition(cx, tail)
     }
@@ -115,6 +120,7 @@ impl Reads {
                 self.binding(cx, wrappers, binding)
             }
             Kind::Vector => {
+                if !self.met.insert(element.0) { return Ok(()); }
                 self.cells.push(element);
                 cx.vector_values(element).map_err(|_| Halt::Unkept)?.into_iter().try_for_each(|binding| self.binding(cx, wrappers, binding))
             }
@@ -134,15 +140,15 @@ impl Reads {
     }
     /// BINDING and what it wraps, as `keyelt` reads them.
     fn binding(&mut self, cx: &mut Leaf<'_>, wrappers: Wrappers, binding: Value) -> Read {
-        let (mut object, mut chain) = (binding, Chain::new(binding));
+        let mut object = binding;
         loop {
             self.step(cx)?;
+            let inner = unwrapped(cx, wrappers, object);
+            if inner.is_some() && !self.met.insert(object.0) { return Ok(()); }
             push_cells(cx, &mut self.cells, object, ITEM_CELLS);
-            let Some((inner, _)) = unwrapped(cx, wrappers, object) else { break };
+            let Some((inner, _)) = inner else { return self.definition(cx, object) };
             object = inner;
-            chain.advance(object).map_err(|_| Halt::Unkept)?;
         }
-        self.definition(cx, object)
     }
     /// VALUE, which may be a keymap or a symbol that names one.
     fn definition(&mut self, cx: &mut Leaf<'_>, value: Value) -> Read {
@@ -301,6 +307,8 @@ pub(super) fn sequences(cx: &mut Leaf<'_>, maps: &[Value], definition: Value, no
     if let &[only] = &found[..] { return Ok(Some(only)); }
     let (mut sequences, mut steps) = (Vec::new(), Steps::default());
     for rows in found {
+        // A keymap with the definition in its menus alone has none to gather.
+        cx.map_step(&mut steps)?;
         let rows = cx.vector_values(rows)?;
         gather(cx, &mut steps, &mut sequences, rows)?;
     }
@@ -309,7 +317,7 @@ pub(super) fn sequences(cx: &mut Leaf<'_>, maps: &[Value], definition: Value, no
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Reached, accessible, check_ends, elements};
+    use super::super::{Reached, accessible, candidates, check_ends, elements};
     use super::*;
     use crate::Vm;
     use crate::quit::query_polls::{count, press};
@@ -361,8 +369,49 @@ mod tests {
             cx.vector_len(found).ok()
         };
         assert_eq!(join(), Some(40_000));
-        // Each keymap has a poll of its own, and the join one each 1,024.
+        // Each keymap has a poll of its own, and the join one each 1,024 of
+        // the keymaps and sequences.
         for at in [201, 239] { assert_eq!(press(&signal, at, &mut join), (None, at)); }
         assert_eq!(count(None, join), (Some(40_000), 239));
+    }
+
+    /// Nor do many keymaps that bind it in a menu alone, each of which has no
+    /// sequence to give a first key.
+    #[test]
+    fn a_press_ends_the_join_of_what_many_menus_bind() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.enter_busy();
+        let (signal, command) = (vm.quit_signal(), vm.intern("c"));
+        let maps = [vm.eval_source_raw("(list 'keymap (list 'menu-bar 'keymap (cons ?a 'c)))").unwrap(); 2048];
+        let mut join = || {
+            let mut cx = Leaf::new(&mut vm);
+            let found = sequences(&mut cx, &maps, command, true).ok()?.expect("an index");
+            cx.vector_len(found).ok()
+        };
+        assert_eq!(join(), Some(0));
+        for at in [2049, 2050] { assert_eq!(press(&signal, at, &mut join), (None, at)); }
+        assert_eq!(count(None, join), (Some(0), 2050));
+    }
+
+    /// A vector and a menu item many refer to are read and watched once, and
+    /// none is before the list they are in is known to end.
+    #[test]
+    fn a_shared_vector_is_read_once_and_after_its_list() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let parts = vm.eval_source_raw("(let* ((shared (make-vector 5000 (list 'menu-item \"Item\" 'c))) (circle (cons 'keymap (make-list 200 shared))))
+                                          (setcdr (nthcdr 200 circle) (cdr circle))
+                                          (vector (cons 'keymap (make-list 200 shared)) circle))").unwrap();
+        let command = vm.intern("c");
+        let cx = &mut Leaf::new(&mut vm);
+        let [map, circle] = cx.vector_values(parts).ok().expect("a vector")[..] else { panic!("two parts") };
+        let (reads, reading) = count(None, || Reads::of(cx, map).ok().flatten().expect("what an index reads"));
+        let (found, refusing) = count(None, || candidates(cx, &[circle], command, false, true));
+        assert!(matches!(found, Err(Fault::Error(message)) if message == "circular keymap"));
+        // The list has 201 conses, and the item three. The polls are one each
+        // 1,024 slots, and for the circle only those the index and the walk
+        // have for a keymap.
+        assert_eq!((reads.cells.len(), reading, refusing), (205, 5, 2));
     }
 }
