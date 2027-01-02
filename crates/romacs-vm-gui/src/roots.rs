@@ -248,15 +248,14 @@ fn warn_undrawn(undrawn: u64, waited: Duration) {
          (window hidden?); editing continues and repaints when it shows", waited.as_secs_f64()));
 }
 
-/// Run change hooks once, as a parkable turn. They may change the set of
-/// frames, so reconcile it before taking the first snapshot of this batch.
-pub(super) fn prepare(vm: &mut Vm, waits: &mut romacs_vm_gui::turn_waits::TurnWaits,
-                      paints: Paints<'_>, live: &mut Presentation) -> Result<(), String> {
+/// Run change hooks once, as a parkable turn for this cycle's selected frame.
+pub(super) fn prepare(vm: &mut Vm, waits: &mut romacs_vm_gui::turn_waits::TurnWaits) -> Result<bool, String> {
     vm.redisplay_begin();
     vm.defer_parse()?;
     let id = waits.next_id();
-    if let Some(wait) = vm.run_redisplay_turn(id)? { waits.park_lisp(id, wait); }
-    synchronize(vm, paints, live)
+    let (prepared, wait) = vm.prepare_redisplay_turn(id)?;
+    if let Some(wait) = wait { waits.park_lisp(id, wait); }
+    Ok(prepared)
 }
 
 /// A selection change transfers an outstanding paint to its own window.
@@ -306,15 +305,15 @@ pub(super) fn peers_changed(vm: &mut Vm, host: &RefCell<prompt::Shared>) -> bool
 
 /// Lisp formatting a caption can delete, leave or resize the selected
 /// frame ID. None then, and the caller restarts from the new selection.
-pub(super) fn selected(vm: &mut Vm, paints: Paints<'_>, id: u64) -> Result<Option<Frame>, String> {
+pub(super) fn selected(vm: &mut Vm, id: u64, hooks_prepared: bool, consider_title: impl FnOnce(&mut Vm)) -> Result<Option<Frame>, String> {
     let host = vm.host_size(id);
     let current = |vm: &Vm| vm.selected_root_id() == id && vm.host_size(id) == host;
     if !current(vm) { return Ok(None); }
     let Some((width, height)) = host else { return Ok(None) };
-    let snapshot = vm.frame_snapshot_once(width, height);
+    let snapshot = vm.frame_snapshot_once(width, height, hooks_prepared);
     if !current(vm) { return Ok(None); }
     let next = selected_frame(vm, snapshot?)?;
-    crate::title::consider(vm, paints.sender, paints.host);
+    consider_title(vm);
     Ok(current(vm).then_some(next))
 }
 
@@ -401,6 +400,59 @@ mod resize_tests;
 mod tests {
     use super::*;
     use romacs_vm::{CommandEvent, DisplayAcceptance, HostEvent, HostFrame, HostInput, PeerScene, WindowEnd};
+    use romacs_vm_gui::turn_waits::TurnWaits;
+
+    fn counting_hooks() -> Vm {
+        let mut vm = crate::test_world::editor(crate::test_world::Boot::LOADUP.frame, "redisplay-hooks");
+        vm.eval_source("(setq hook-count 0 pre-redisplay-function
+            (lambda (_) (setq hook-count (1+ hook-count))))").unwrap();
+        vm
+    }
+
+    #[test]
+    fn selected_runs_hooks_once_even_when_inhibition_ends_after_prepare() {
+        let mut vm = counting_hooks();
+        let mut waits = TurnWaits::default();
+        for (inhibit, before) in [("nil", 1), ("t", 0)] {
+            vm.eval_source(&format!("(setq hook-count 0 inhibit-redisplay {inhibit})")).unwrap();
+            let prepared = prepare(&mut vm, &mut waits).unwrap();
+            assert_eq!(vm.eval_source("hook-count").unwrap().as_integer().unwrap(), before);
+            vm.eval_source("(setq inhibit-redisplay nil)").unwrap();
+            let root = vm.selected_root_id();
+            selected(&mut vm, root, prepared, |_| {}).unwrap().unwrap();
+            assert_eq!(vm.eval_source("hook-count").unwrap().as_integer().unwrap(), 1);
+        }
+    }
+
+    #[test]
+    fn a_hidden_selected_root_leaves_the_next_read_its_hooks() {
+        let mut vm = counting_hooks();
+        let roots = Roots { initialized: true, ..Roots::default() };
+        assert!(prepare(&mut vm, &mut TurnWaits::default()).unwrap());
+        assert!(!roots.visible(vm.selected_root_id()));
+        assert_eq!(vm.eval_source("hook-count").unwrap().as_integer().unwrap(), 1);
+        vm.frame_snapshot(1200, 800).unwrap();
+        assert_eq!(vm.eval_source("hook-count").unwrap().as_integer().unwrap(), 2);
+    }
+
+    #[test]
+    fn a_fresh_quit_before_selection_leaves_the_next_read_its_hooks() {
+        use romacs_layout_input::cancel;
+        let mut vm = counting_hooks();
+        let stopped = cancel::with_probe(vm.redisplay_probe(), || {
+            let prepared = prepare(&mut vm, &mut TurnWaits::default())?;
+            let root = vm.selected_root_id();
+            let signal = vm.quit_signal();
+            signal.set_busy(false);
+            assert!(!signal.interrupt());
+            cancel::check()?;
+            selected(&mut vm, root, prepared, |_| {}).map(|_| ())
+        });
+        assert_eq!(stopped.unwrap_err(), cancel::STOPPED);
+        assert_eq!(vm.eval_source("hook-count").unwrap().as_integer().unwrap(), 1);
+        vm.frame_snapshot(1200, 800).unwrap();
+        assert_eq!(vm.eval_source("hook-count").unwrap().as_integer().unwrap(), 2);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

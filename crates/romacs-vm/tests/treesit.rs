@@ -257,8 +257,9 @@ fn a_deferred_frames_turn_runs_no_hook() {
     let mut frame = |before: &str| {
         vm.eval_source(&format!("(progn (setq seen nil) {before})")).unwrap();
         vm.defer_parse().unwrap();
-        assert!(vm.run_redisplay_turn(romacs_core::TurnId(1)).unwrap().is_none());
-        vm.frame_snapshot(800, 600).unwrap();
+        let (prepared, wait) = vm.prepare_redisplay_turn(romacs_core::TurnId(1)).unwrap();
+        assert!(wait.is_none());
+        vm.frame_snapshot_once(800, 600, prepared).unwrap();
         (eval_display(&mut vm, "(cons (length seen) (length (delq nil seen)))").unwrap(), vm.deferred_parse_done())
     };
     frame("nil");

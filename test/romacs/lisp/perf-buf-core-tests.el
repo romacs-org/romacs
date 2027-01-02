@@ -144,7 +144,7 @@
   "Compare a byte with the input character before turning it into raw text."
   (with-temp-buffer
     (insert "aéÿ")
-    (let ((table (make-string 256 0)))
+    (let ((table (string-to-unibyte (make-string 256 0))))
       (dotimes (i 256) (aset table i i))
       (aset table ?a ?A)
       (aset table ?ÿ 233)

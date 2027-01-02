@@ -21,9 +21,9 @@
   "The old GNU magic and version, less the final NUL.")
 
 (defun romacs-inherited-archive-tests--header (&rest fields)
-  "A 512-byte header block of FIELDS, keywords and ASCII strings.
+  "A 512-byte header block of FIELDS, keywords and byte strings.
 Mode 644, uid 1000, gid 100, size 5 and mtime 1700000000 unless given."
-  (let ((block (make-string 512 0)))
+  (let ((block (string-to-unibyte (make-string 512 0))))
     (cl-loop for (key value) on (append (list :mode "0000644" :uid "0001750"
                                               :gid "0000144" :size "00000000005"
                                               :mtime (format "%011o" 1700000000))

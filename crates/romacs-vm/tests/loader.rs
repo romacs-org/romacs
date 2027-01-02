@@ -158,10 +158,10 @@ fn raw_bytes_in_source_symbols_keep_their_characters() {
     vm.load_file(&dir.join("s2.el")).unwrap();
     let form = "(list (append (symbol-name s2-sym) nil) (eq s2-sym (intern (string ?r ?a ?w #x3fffff))) (eq s2-sym (car s2-list))
       (eq s2-sym (intern-soft (string ?r ?a ?w #x3fffff))) (append (prin1-to-string s2-sym) nil) (append (prin1-to-string s2-list) nil)
-      (append (format \"%s\" s2-sym) nil) (append (symbol-name (nth 2 s2-list)) nil) (eq (nth 2 s2-list) (intern (string #xfdd0 ?x)))
+      (append (format \"%s\" s2-sym) nil) (append (format \"λ%s\" s2-sym) nil) (append (symbol-name (nth 2 s2-list)) nil) (eq (nth 2 s2-list) (intern (string #xfdd0 ?x)))
       (append (symbol-name (make-symbol (string ?a #x3fffff))) nil) (eq (make-symbol \"raw\") (intern \"raw\")) (multibyte-string-p (symbol-name s2-sym)))";
     assert_eq!(vm.eval_source(form).unwrap().display().unwrap(),
-        "((114 97 119 4194303) t t t (114 97 119 4194303) (40 114 97 119 4194303 32 34 114 92 51 55 55 34 32 64976 120 41) (114 97 119 4194303) (64976 120) t (97 4194303) nil t)");
+        "((114 97 119 4194303) t t t (114 97 119 4194303) (40 114 97 119 4194303 32 34 114 92 51 55 55 34 32 64976 120 41) (114 97 119 255) (955 114 97 119 4194303) (64976 120) t (97 4194303) nil t)");
 }
 /// lread.c openp expands the file name against each `load-path` entry, so
 /// an entry under `~` (as `use-package` `:load-path` leaves it) finds files

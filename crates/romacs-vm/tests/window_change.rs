@@ -131,3 +131,33 @@ fn a_scale_only_resize_during_a_read_runs_the_scale_functions() {
     ])))));
     assert_eq!(vm.eval_source("(list (read-event) (romacs-device-scale) sc-log)").unwrap().display().unwrap(), "(120 2.0 ((1.0 2.0)))");
 }
+
+#[test]
+fn abandoned_preparation_leaves_the_next_snapshot_its_hooks() {
+    let mut vm = gnu_lisp(&[]);
+    vm.frame_snapshot(800, 600).unwrap();
+    vm.eval_source("(progn (setq wc-count 0)
+        (add-hook 'window-configuration-change-hook (lambda () (setq wc-count (1+ wc-count)))))").unwrap();
+    assert_eq!(vm.run_redisplay_turn(romacs_core::TurnId(1)).unwrap(), None);
+    vm.eval_source("(progn (setq wc-count 0) (split-window))").unwrap();
+    vm.frame_snapshot(800, 600).unwrap();
+    assert_eq!(vm.eval_source("wc-count").unwrap().display().unwrap(), "1");
+}
+
+#[test]
+fn a_parked_window_change_turn_owns_the_selected_snapshots_hooks() {
+    use romacs_core::{Step, TurnId, Wait, Woke};
+    let mut vm = gnu_lisp(&[]);
+    vm.set_host_parking(true);
+    vm.frame_snapshot(800, 600).unwrap();
+    vm.eval_source("(progn
+        (setq wc-count 0 pre-redisplay-function (lambda (_) (setq wc-count (1+ wc-count))))
+        (add-hook 'window-configuration-change-hook (lambda () (condition-case nil (sleep-for 60) (quit nil))))
+        (split-window))").unwrap();
+    let id = TurnId(1);
+    let (prepared, wait) = vm.prepare_redisplay_turn(id).unwrap();
+    assert!(matches!(wait, Some(Wait::Poll { .. })));
+    vm.frame_snapshot_once(800, 600, prepared).unwrap();
+    assert_eq!(vm.eval_source("wc-count").unwrap().as_integer().unwrap(), 1);
+    assert_eq!(vm.resume_turn(id, Woke::Quit).unwrap(), Step::Done);
+}
