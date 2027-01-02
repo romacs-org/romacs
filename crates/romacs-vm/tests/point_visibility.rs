@@ -146,6 +146,34 @@ fn a_collection_changes_no_recorded_display() {
     replay_stressed(include_str!("pre_redisplay.el"), include_str!("pre_redisplay.gnu"), 30, 100);
 }
 
+/// A session for the recordings, whose `end-of-buffer` leaves two rows below
+/// the end whatever `scroll-conservatively` is. Romacs leaves none over 100
+/// (`the_end_of_the_buffer_takes_the_last_row_where_scrolling_is_conservative`),
+/// and every later step of a sequence follows from the start chosen here. Up
+/// to 100 the command runs as it is.
+fn recorded_session() -> Session {
+    let mut s = session();
+    eval(&mut s, "(advice-add 'end-of-buffer :around (lambda (end &rest args) (let ((scroll-conservatively (min scroll-conservatively 100))) (apply end args))))");
+    s
+}
+
+/// Romacs's own rule, over the layout that paints: `end-of-buffer` shows the
+/// end on the window's last row with `scroll-conservatively` over 100, and
+/// two rows above it otherwise.
+#[test]
+fn the_end_of_the_buffer_takes_the_last_row_where_scrolling_is_conservative() {
+    let mut s = session();
+    eval(&mut s, r#"(progn (switch-to-buffer (get-buffer-create "end")) (dotimes (i 200) (insert (format "line %d\n" i))) (insert "end"))"#);
+    for (conservatively, below) in [(101, "0"), (100, "2"), (0, "2")] {
+        eval(&mut s, &format!("(progn (setq scroll-conservatively {conservatively}) (goto-char (point-min)))"));
+        s.paint();
+        eval(&mut s, "(call-interactively 'end-of-buffer)");
+        let (outside, shown) = s.paint();
+        assert!(shown && outside.is_empty(), "{conservatively}: {outside:?}");
+        assert_eq!(eval(&mut s, "(- (window-body-height) (count-lines (window-start) (point-max)))"), below, "scroll-conservatively {conservatively}");
+    }
+}
+
 /// Replay PROBE's forms, painting at each `pv-step`, against GNU's
 /// ANSWERS; at least LEAST steps run.
 fn replay(probe: &str, answers: &str, least: usize) { replay_stressed(probe, answers, least, 0) }
@@ -174,11 +202,11 @@ fn margin_step(s: &mut Session, line: &str) -> String {
 /// `replay` collecting at every `STRESS`th Lisp entry.
 fn replay_stressed(probe: &str, answers: &str, least: usize, stress: u32) {
     assert_eq!(forms(probe).count(), forms(answers).count(), "the .gnu answers are stale: rerun child_frames_oracle.py --probe");
-    let mut s = session();
+    let mut s = recorded_session();
     if stress != 0 { s.vm.set_gc_stress(stress); }
     let (mut sequence, mut prev, mut mismatches, mut invariant, mut steps) = ("", "", vec![], vec![], 0);
     let mut gnu = forms(answers);
-    let mut margin = probe.contains(NUMBERS).then(session);
+    let mut margin = probe.contains(NUMBERS).then(recorded_session);
     let mut numbered = false;
     for line in probe.lines().filter(|line| !line.is_empty()) {
         if let Some(name) = line.strip_prefix(";; ").filter(|name| !name.contains(' ')) { sequence = name; prev = ""; continue; }

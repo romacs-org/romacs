@@ -786,11 +786,16 @@ An `ssh' of the test's own runs what it is given here, with the same home."
                                  (file-name-directory (symbol-file 'romacs-remote-test--script)))))
     (romacs-remote-test--script file (concat "exec python3 -u " (shell-quote-argument agent)))))
 
-(defun romacs-remote-test--groups ()
-  "The ids of this account's groups."
-  (with-temp-buffer
-    (call-process "id" nil t nil "-G")
-    (mapcar #'string-to-number (split-string (buffer-string)))))
+(defun romacs-remote-test--second-group ()
+  "A group of this account's, not its own, that a file can be given, or nil.
+In a container the host's groups can show as one no file can have."
+  (let ((file (make-temp-file "romacs-remote-group-")))
+    (unwind-protect
+        (seq-find (lambda (group)
+                    (and (/= group (group-gid))
+                         (eq 0 (call-process "chgrp" nil nil nil (number-to-string group) file))))
+                  (mapcar #'string-to-number (split-string (car (process-lines "id" "-G")))))
+      (delete-file file))))
 
 (defun romacs-remote-test--native-agent (file)
   "Make FILE the `romacs-remote' built beside this Romacs."
@@ -869,8 +874,8 @@ nor deleted with a directory that moves away."
 (ert-deftest romacs-remote-test-saving-keeps-the-group-and-needs-no-directory ()
   "A save keeps the file's group, its backup too, and works where only the
 file may be written to.  It takes an account with a second group."
-  (skip-unless (cdr (delete-dups (cons (group-gid) (romacs-remote-test--groups)))))
-  (let ((group (car (remq (group-gid) (romacs-remote-test--groups)))))
+  (let ((group (romacs-remote-test--second-group)))
+    (skip-unless group)
     (should (equal (romacs-remote-test--on-python-host
                     `(let* ((local (concat dir "d/f")) (file (concat "/ssh:box:" local)) (inhibit-message t))
                        (cl-flet ((save (text)

@@ -282,19 +282,14 @@ impl GuiFrameRenderState {
         controls: &crate::thread_comm::FrameOpacityState,
         composites: bool,
     ) -> bool {
-        let changed = composites && controls.update(self.emacs_frame_id, &mut self.applied_frame_alpha);
-        let mut child_changed = false;
+        let mut changed = composites && controls.update(self.emacs_frame_id, &mut self.applied_frame_alpha);
         for (&id, entry) in &mut self.compositor.child_frames.frames {
-            child_changed |= controls.update(id, &mut entry.applied_frame_alpha);
+            changed |= controls.update(id, &mut entry.applied_frame_alpha);
         }
-        if child_changed {
-            self.compositor.current_scene_generation =
-                crate::render_thread::frame_state::next_scene_generation();
-        }
-        if changed || child_changed {
+        if changed {
             self.compositor.dirty = true;
         }
-        changed || child_changed
+        changed
     }
 
     /// Whether a presentation has been installed to draw from.
@@ -463,7 +458,6 @@ impl GuiFrameRenderState {
         }
         self.compositor.current_frame = frame.map(Arc::new);
         self.refresh_present_mapping();
-        self.compositor.current_scene_generation = crate::render_thread::frame_state::next_scene_generation();
         transition
     }
 

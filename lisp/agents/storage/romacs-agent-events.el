@@ -3,18 +3,12 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; An earlier build moved sessions' records (what a journal.jsonl holds:
-;; the harness's output, what was written to it, Romacs's notes, its
-;; exits) into the `events' table of the agents' sessions.sqlite, a row a
-;; record: its session, seq, time, kind and the record itself as JSON;
-;; those it moved have a row in `imported'.  Nothing writes them now: a
-;; session's host writes its journal or keeps a ring, numbering on past
-;; them, and this reads what is there, read-only, for the chats that
-;; begin in it.  Readers name places in a session's records the same way
-;; for a journal and for SQLite: for a journal a byte, for SQLite a seq,
-;; FROM inclusive and END exclusive, and pass them on without looking
-;; inside.  A read that spans more than one statement is one read
-;; transaction, so what it reads does not change under it.
+;; Older builds imported journal.jsonl into sessions.sqlite.  Each events
+;; row holds the session, seq, time, kind and JSON record.  The imported
+;; table names these sessions.  SQLite is read-only now.  Hosts continue
+;; numbering records in a journal or ring, sometimes retaining an overlap.
+;; Places are bytes in the journal and seqs in SQLite, FROM inclusive and
+;; END exclusive.  Reads spanning statements use one transaction.
 
 ;;; Code:
 
@@ -137,24 +131,60 @@ its seam (`romacs-agent-events-seam') in SQLite, past it in its journal,
                                     " order by seq desc limit 1")
                          (list (romacs-agent-id session))))))
 
-(defun romacs-agent-events-turns (session &optional end)
-  "The turns SESSION's records before seq END saw end, as
-`romacs--journal-turn-count' counts a journal's
-\(crates/romacs-agent-log/src/journal.rs), or nil."
-  (when-let* ((db (romacs-agent-events--db)))
-    (caar (sqlite-select
-           db (concat "select count(*) from events where session = ? and seq < ? and kind = 'out' and ("
-                      "instr(record, '\"id\":\"session/prompt:')"
-                      ;; Not a Codex subagent's, a turn begun under another.
-                      " or (instr(record, '\"method\":\"turn/completed\"') and"
-                      " coalesce(json_extract(record, '$.out.params.turn.rootTurnId')"
-                      " = json_extract(record, '$.out.params.turn.id'), 1))"
-                      " or instr(record, '\"type\":\"result\"') or instr(record, '\"type\":\"turn.completed\"')"
-                      " or instr(record, '\"type\":\"turn.failed\"')"
-                      " or (instr(record, '\"id\":\"turn/start:') "
-                      " and json_extract(record, '$.out.id') glob 'turn/start:*'"
-                      " and json_type(record, '$.out.error') = 'object'))")
-           (list (romacs-agent-id session) (or end most-positive-fixnum))))))
+(defconst romacs-agent-events--agy-reply
+  "(instr(record, '\"id\":\"session/prompt:') and json_extract(record, '$.out.id') glob 'session/prompt:*'
+    and json_extract(record, '$.out.method') is null)")
+
+(defun romacs-agent-events--superseded (db session-id from upto)
+  "Count superseded ACP replies for SESSION-ID in DB from FROM through UPTO.
+Start with no active prompt and retain up to 16 replaced IDs per run."
+  (let ((rows (sqlite-select
+               db (concat "select kind, case kind when 'in' then json_extract(record, '$.in.id')
+                                                  when 'out' then json_extract(record, '$.out.id') end as rpc
+                   from events where session = ? and seq between ? and ? and
+                   (kind = 'exit' or (kind = 'note' and json_extract(record, '$.note.type') in ('run','renew'))
+                    or (kind = 'in' and instr(record, '\"method\":\"session/prompt\"')
+                        and json_extract(record, '$.in.method') = 'session/prompt' and rpc glob 'session/prompt:*')
+                    or (kind = 'out' and " romacs-agent-events--agy-reply ")) order by seq, rowid")
+               (list session-id from upto) 'set))
+        (excluded 0) active replaced row)
+    (unwind-protect
+        (while (setq row (sqlite-next rows))
+          (let ((id (cadr row)))
+            (pcase (car row)
+              ("in" (when (and active (not (equal id active)))
+                      (setq replaced (seq-take (cons active (remove active replaced)) 16)))
+               (setq active id))
+              ("out" (cond ((member id replaced)
+                            (setq replaced (remove id replaced))
+                            (cl-incf excluded))
+                           ((equal id active) (setq active nil))))
+              (_ (setq active nil replaced nil)))))
+      (sqlite-finalize rows))
+    excluded))
+
+(defun romacs-agent-events-turns (session &optional end journal-upto)
+  "Count SESSION's SQLite turn ends before seq END.
+With JOURNAL-UPTO, return the contribution to a journal counted from END
+through JOURNAL-UPTO.  Subtract only exclusions the journal cannot see."
+  (when-let* ((db (romacs-agent-events--db))
+              (id (romacs-agent-id session))
+              (last (min (1- (or end most-positive-fixnum)) (or journal-upto most-positive-fixnum))))
+    (romacs-agent-events--reading db
+      (- (caar (sqlite-select
+                db (concat "select count(*) from events where session = ? and seq <= ? and kind = 'out' and ("
+                           romacs-agent-events--agy-reply "
+                    or (instr(record, '\"method\":\"turn/completed\"') and
+                     coalesce(json_extract(record, '$.out.params.turn.rootTurnId')
+                              = json_extract(record, '$.out.params.turn.id'), 1))
+                    or instr(record, '\"type\":\"result\"') or instr(record, '\"type\":\"turn.completed\"')
+                    or instr(record, '\"type\":\"turn.failed\"')
+                    or (instr(record, '\"id\":\"turn/start:') and json_extract(record, '$.out.id') glob 'turn/start:*'
+                        and json_type(record, '$.out.error') = 'object'))") (list id last)))
+         (- (romacs-agent-events--superseded db id 0 (or journal-upto last))
+            (if (and end journal-upto (<= end journal-upto))
+                (romacs-agent-events--superseded db id end journal-upto)
+              0))))))
 
 (defvar romacs-agent-events--seams (make-hash-table :test #'equal)
   "Each seam found (`romacs-agent-events-seam') whose journal goes past

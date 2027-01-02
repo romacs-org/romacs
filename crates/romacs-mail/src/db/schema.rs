@@ -2,6 +2,7 @@
 
 use crate::model::{MailConfig, MailError};
 use rusqlite::{Connection, OpenFlags};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -227,12 +228,22 @@ pub fn expand_tilde(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// Default index database path: `$XDG_DATA_HOME/romacs/mail/index.sqlite`.
-#[must_use]
-pub fn default_index_path() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty()).map_or_else(|| home_dir().join(".local/share"), PathBuf::from);
-    base.join("romacs/mail/index.sqlite")
+/// Index database path: `given` as it is, else `$XDG_DATA_HOME/romacs/mail/index.sqlite`.
+///
+/// # Errors
+/// Returns `MailError::Invalid` if it is not given and no absolute directory is known for it.
+pub fn index_path(given: Option<PathBuf>) -> Result<PathBuf, MailError> {
+    index_path_from(given, std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
+}
+
+/// An empty or relative `data` or `home` is none: what it names depends on
+/// where the process starts.
+fn index_path_from(given: Option<PathBuf>, data: Option<OsString>, home: Option<OsString>) -> Result<PathBuf, MailError> {
+    let absolute = |dir: OsString| Some(PathBuf::from(dir)).filter(|dir| dir.is_absolute());
+    let base = || data.and_then(absolute).or_else(|| Some(home.and_then(absolute)?.join(".local/share")));
+    given.or_else(|| Some(base()?.join("romacs/mail/index.sqlite"))).ok_or_else(|| {
+        MailError::Invalid("no place for the mail index: neither XDG_DATA_HOME nor HOME is an absolute path, and no --index is given".into())
+    })
 }
 
 /// Default Unix socket path: `services/mail.sock` in [`runtime_dir`].
@@ -249,17 +260,12 @@ pub fn default_tmp_dir() -> PathBuf {
 
 /// `romacs` in LOGIN, `$XDG_RUNTIME_DIR`, else `/tmp/romacs-UID`: where Lisp
 /// looks (`romacs-mail-runtime.el`).  An empty or relative LOGIN is none.
-fn runtime_dir(login: Option<std::ffi::OsString>) -> PathBuf {
+fn runtime_dir(login: Option<OsString>) -> PathBuf {
     let tmp = if cfg!(target_os = "macos") { "/private/tmp" } else { "/tmp" };
     login.map(PathBuf::from).filter(|dir| dir.is_absolute()).map_or_else(
         || Path::new(tmp).join(format!("romacs-{}", rustix::process::geteuid().as_raw())),
         |dir| dir.join("romacs"),
     )
-}
-
-fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .filter(|v| !v.is_empty()).map_or_else(|| PathBuf::from("."), PathBuf::from)
 }
 
 #[cfg(test)]
@@ -274,5 +280,25 @@ mod tests {
             assert!(dir.is_absolute() && dir.ends_with(&own), "{login:?}: {}", dir.display());
         }
         assert_eq!(runtime_dir(Some("/run/user/7".into())), Path::new("/run/user/7/romacs"));
+    }
+
+    #[test]
+    fn index_override_precedes_default_resolution() {
+        let index = |given: Option<&str>, data: Option<&str>, home: Option<&str>| {
+            index_path_from(given.map(Into::into), data.map(Into::into), home.map(Into::into)).ok()
+        };
+        let at = |path: &str| Some(PathBuf::from(path));
+        for none in [None, Some(""), Some("rel"), Some("~/rel")] {
+            let found = [
+                index(Some("rel.sqlite"), none, none),
+                index(Some("rel.sqlite"), Some("/data"), Some("/home/u")),
+                index(None, Some("/data"), none),
+                index(None, none, Some("/home/u")),
+                index(None, none, none),
+            ];
+            let home = at("/home/u/.local/share/romacs/mail/index.sqlite");
+            let data = at("/data/romacs/mail/index.sqlite");
+            assert_eq!(found, [at("rel.sqlite"), at("rel.sqlite"), data, home, None], "{none:?}");
+        }
     }
 }

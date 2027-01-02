@@ -12,6 +12,8 @@ use winit::window::{
 
 use romacs_display_protocol::{DeviceScale, SurfaceState};
 
+use crate::render_thread::device_loss::SurfaceLostStreak;
+
 /// Whether a window is created to show what is behind it: on macOS only once
 /// a frame needs it (`GuiFrameNativeWindowState::show_behind`).
 pub(in crate::render_thread) const SHOWS_BEHIND: bool = !cfg!(target_os = "macos");
@@ -33,6 +35,8 @@ pub(crate) struct GuiFrameNativeWindowState {
     pub(in crate::render_thread) holds_redraws: bool,
     /// The size this surface, outdated, was configured anew at since it drew.
     pub(in crate::render_thread) renewed_at: Option<(u32, u32)>,
+    /// How often in a row this surface was lost since it drew.
+    pub(in crate::render_thread) consecutive_surface_lost: SurfaceLostStreak,
     /// Whether the window shows what is behind it (`Self::show_behind`).
     shows_behind: bool,
 }
@@ -56,6 +60,7 @@ impl GuiFrameNativeWindowState {
             surface_config,
             scale_factor,
             renewed_at: None,
+            consecutive_surface_lost: SurfaceLostStreak::default(),
             shows_behind: SHOWS_BEHIND,
         }
     }

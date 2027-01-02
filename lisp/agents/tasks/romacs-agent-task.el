@@ -194,7 +194,9 @@ them, whichever are more.  The journal is counted last, and the caller's
 turn waits for it."
   (let* ((journal (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
          (seam (romacs-agent-events-seam session))
-         (in-sqlite (if seam (romacs-agent-events-turns session (and (eql (cdr seam) 0) (car seam))) 0))
+         (in-sqlite (cond ((null seam) 0)
+                          ((eql (cdr seam) 0) (romacs-agent-events-turns session (car seam) upto))
+                          (t (romacs-agent-events-turns session))))
          (in-journal (cond ((null in-sqlite) nil)
                            ((file-exists-p journal) (romacs--journal-turn-count journal upto))
                            ((or seam (when-let* ((status (romacs-agent--read-status session)))

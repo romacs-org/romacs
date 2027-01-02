@@ -6,17 +6,13 @@ use romacs_display_protocol::types::FaceId;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-/// A per-glyph render *request*: everything the caller knows about one glyph to
-/// draw, including which `face_id` asked for it (used downstream for the
-/// default-font-metrics check and colour). This is NOT the atlas cache key --
-/// the atlas keys on [`GlyphIdentity`] (via [`GlyphKey::identity`]), which
-/// excludes `face_id`. See [`GlyphIdentity`] for why.
+/// A render request for one glyph. The renderer counts requests by face,
+/// while the atlas shares masks across faces via [`GlyphKey::identity`].
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 pub(crate) struct GlyphKey {
     /// Character code
     pub charcode: u32,
-    /// Face ID that requested this glyph. Carried for `key_uses_default_font_metrics`
-    /// and colour resolution; deliberately NOT part of the atlas identity.
+    /// Face that requested this glyph.
     pub face_id: FaceId,
     /// Font size in pixels (for text-scale-increase support)
     /// Using u32 bits of f32 for hashing

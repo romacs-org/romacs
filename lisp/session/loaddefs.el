@@ -24149,7 +24149,7 @@ If omitted, OBJECT defaults to the current buffer.
 "Query the user for a process and return the process object.
 
 (fn PROMPT)")
-(register-definition-prefixes "subr-x" '("add-remove--display-text-property" "hash-table-" "internal--thread-argument" "string-remove-" "thread-" "with-buffer-unmodified-if-unchanged" "work-buffer-"))
+(register-definition-prefixes "subr-x" '("add-remove--display-text-property" "hash-table-" "internal--thread-argument" "string-" "thread-" "with-buffer-unmodified-if-unchanged" "work-buffer-"))
 
 
 ;;; Generated autoloads from ../editing/subword.el

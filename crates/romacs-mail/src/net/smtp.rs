@@ -11,6 +11,7 @@ use super::message::{envelope_and_invalid_recipient, prepare_smtp_data};
 use super::tls::TlsStream;
 use super::{ErrorKind, NetError, NetTimeouts};
 
+const MAX_REPLY_BYTES: usize = 64 * 1024;
 const EHLO_DOMAIN: &str = "localhost";
 
 /// Result of a completed SMTP submission.
@@ -187,7 +188,7 @@ impl<S: Read + Write> SmtpClient<S> {
     /// # Errors
     ///
     /// Returns `Network`, `Auth`, or `Smtp` errors if the server rejects the
-    /// transaction, `Unconfirmed` when it does not answer the whole message.
+    /// transaction, `Unconfirmed` when the final reply leaves delivery uncertain.
     pub fn submit(
         &mut self,
         sender: &str,
@@ -207,8 +208,17 @@ impl<S: Read + Write> SmtpClient<S> {
             let why = format!("no answer to the message, which may have been sent: {}", e.message);
             NetError::new(ErrorKind::Unconfirmed, why)
         })?;
-        expect_code(&done_reply, &[250], ErrorKind::Smtp, "DATA end")?;
-        Ok(())
+        match done_reply.code {
+            250 => Ok(()),
+            400..=599 => Err(NetError::new(
+                ErrorKind::Smtp,
+                format!("SMTP DATA end rejected: {}", done_reply.summary()),
+            )),
+            _ => Err(NetError::new(
+                ErrorKind::Unconfirmed,
+                format!("unexpected DATA reply, message may have been sent: {}", done_reply.summary()),
+            )),
+        }
     }
 
     /// Send `QUIT` cleanly, ignoring transport close errors.
@@ -263,18 +273,20 @@ impl<S: Read + Write> SmtpClient<S> {
     fn read_reply(&mut self) -> Result<SmtpReply, NetError> {
         let mut lines = Vec::new();
         let mut expected_code = None;
+        let mut remaining = MAX_REPLY_BYTES;
+        let mut line = Vec::new();
         loop {
-            let mut line = String::new();
-            let n = self.reader.read_line(&mut line).map_err(|e| {
-                NetError::new(ErrorKind::Network, format!("SMTP read failed: {e}"))
+            line.clear();
+            let n = Read::take(&mut self.reader, remaining as u64 + 1)
+                .read_until(b'\n', &mut line)
+                .map_err(|e| NetError::new(ErrorKind::Network, format!("SMTP read failed: {e}")))?;
+            remaining = remaining.checked_sub(n).ok_or_else(|| {
+                NetError::new(ErrorKind::Smtp, "SMTP reply too large")
             })?;
-            if n == 0 {
-                return Err(NetError::new(
-                    ErrorKind::Network,
-                    "SMTP server closed connection unexpectedly",
-                ));
-            }
-            let (code, cont, text) = parse_smtp_line(&line)?;
+            let raw = line.strip_suffix(b"\n").ok_or_else(|| {
+                NetError::new(ErrorKind::Network, "incomplete SMTP reply")
+            })?;
+            let (code, cont, text) = parse_reply_bytes(raw.strip_suffix(b"\r").unwrap_or(raw))?;
             if let Some(prev) = expected_code
                 && prev != code
             {
@@ -292,44 +304,21 @@ impl<S: Read + Write> SmtpClient<S> {
     }
 }
 
-/// Parse a single SMTP reply line into `(code, is_continued, text)`.
-///
-/// # Errors
-///
-/// Returns `ErrorKind::Smtp` if the line does not start with a 3-digit code and separator.
-pub fn parse_smtp_line(raw: &str) -> Result<(u16, bool, String), NetError> {
-    let trimmed = raw.trim_end_matches(['\r', '\n']);
-    if trimmed.len() < 3 {
-        return Err(NetError::new(
-            ErrorKind::Smtp,
-            format!("malformed SMTP reply: {trimmed:?}"),
-        ));
+fn parse_reply_bytes(line: &[u8]) -> Result<(u16, bool, String), NetError> {
+    let Some((digits, rest)) = line.split_at_checked(3) else {
+        return Err(NetError::new(ErrorKind::Smtp, "short SMTP reply code"));
+    };
+    if !matches!(digits, [b'2'..=b'5', b'0'..=b'9', b'0'..=b'9']) {
+        return Err(NetError::new(ErrorKind::Smtp, "invalid SMTP reply code"));
     }
-    // Byte 3 can be inside a character, and then the code is no number.
-    let code: Option<u16> = trimmed.get(..3).and_then(|code| code.parse().ok());
-    let code = code.ok_or_else(|| {
-        NetError::new(
-            ErrorKind::Smtp,
-            format!("non-numeric SMTP reply code: {trimmed:?}"),
-        )
-    })?;
-    let sep = trimmed.as_bytes().get(3).copied().unwrap_or(b' ');
-    let cont = match sep {
-        b'-' => true,
-        b' ' => false,
-        _ => {
-            return Err(NetError::new(
-                ErrorKind::Smtp,
-                format!("unexpected SMTP separator in {trimmed:?}"),
-            ));
-        }
+    let code = digits.iter().fold(0u16, |n, b| n * 10 + u16::from(b - b'0'));
+    let (continued, text) = match rest {
+        [] => (false, rest),
+        [b' ', text @ ..] => (false, text),
+        [b'-', text @ ..] => (true, text),
+        _ => return Err(NetError::new(ErrorKind::Smtp, "unexpected SMTP separator")),
     };
-    let text = if trimmed.len() > 4 {
-        trimmed[4..].to_string()
-    } else {
-        String::new()
-    };
-    Ok((code, cont, text))
+    Ok((code, continued, String::from_utf8_lossy(text).into_owned()))
 }
 
 /// Extract STARTTLS and AUTH mechanisms from `EHLO` response lines.
@@ -416,7 +405,7 @@ mod tests {
 
     #[test]
     fn a_reply_whose_code_ends_inside_a_character_is_an_error() {
-        assert_eq!(parse_smtp_line("25\u{e9} ok").expect_err("no code").kind, ErrorKind::Smtp);
+        assert_eq!(parse_reply_bytes("25\u{e9} ok".as_bytes()).expect_err("no code").kind, ErrorKind::Smtp);
     }
 
     #[test]
@@ -465,6 +454,81 @@ mod tests {
         client.quit();
         let received = server.join().expect("server thread");
         assert!(received.iter().all(|l| !l.contains("Bcc:")));
+    }
+
+    fn submit_with_replies(after_mail: &[u8]) -> Result<(), NetError> {
+        struct Replies<'a>(&'a [u8]);
+
+        impl Read for Replies<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.0.read(buf)
+            }
+        }
+
+        impl Write for Replies<'_> {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut replies = b"220 hi\r\n250 hi\r\n250 OK\r\n".to_vec();
+        replies.extend_from_slice(after_mail);
+        let mut client = SmtpClient::from_connected_stream(Replies(&replies)).expect("greeting");
+        client.submit("a@example.org", &["b@example.net".into()], b"hi\r\n.\r\n")
+    }
+
+    fn submit_with_data_reply(answer: &[u8]) -> Result<(), NetError> {
+        submit_with_replies(&[b"250 OK\r\n354 go\r\n", answer].concat())
+    }
+
+    #[test]
+    fn smtp_rcpt_preserves_refusal_reason() {
+        let err = submit_with_replies(b"571 recipient refused\r\n").unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Smtp);
+        assert!(err.message.contains("571 recipient refused"), "{err}");
+    }
+
+    #[test]
+    fn smtp_data_preserves_refusal_reason() {
+        let err = submit_with_data_reply(b"571 refused\r\n").unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Smtp, "{err}");
+        assert!(err.message.contains("571 refused"), "{err}");
+    }
+
+    #[test]
+    fn smtp_data_requires_complete_byte_reply() {
+        let mut oversized = b"250-continue\r\n".repeat(8192);
+        oversized.extend_from_slice(b"250 OK\r\n");
+        let unknown = Err(ErrorKind::Unconfirmed);
+        for (answer, expected) in [
+            (b"250".as_slice(), unknown),
+            (b"250 OK", unknown),
+            (b"250 accept\xe9\r\n", Ok(())),
+            (b"554 refus\xe9\r\n", Err(ErrorKind::Smtp)),
+            (b"999 unknown\xe9\r\n", unknown),
+            (b"150 bad class\r\n", unknown),
+            (b"600 bad class\r\n", unknown),
+            (b"260 unexpected\r\n", unknown),
+            (b"251 ok\r\n", unknown),
+            (b"200 ok\r\n", unknown),
+            (b"354 unexpected\r\n", unknown),
+            (b"471 refused\r\n", Err(ErrorKind::Smtp)),
+            (b"535 refused\r\n", Err(ErrorKind::Smtp)),
+            (b"250 OK\r\r\n", Ok(())),
+            (b"250-start\r\n554 no\r\n", unknown),
+            (b"250:bad\n", unknown),
+            (b"+25 bad\n", unknown),
+            (&oversized, unknown),
+            (b"250\n", Ok(())),
+        ] {
+            let prefix = &answer[..answer.len().min(16)];
+            let result = submit_with_data_reply(answer).map_err(|e| e.kind);
+            assert_eq!(result, expected, "reply prefix {prefix:?}");
+        }
     }
 
     /// Only a server that answers says that it did not take the message.

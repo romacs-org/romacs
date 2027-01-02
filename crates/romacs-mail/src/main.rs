@@ -6,7 +6,7 @@ use romacs_mail::client::{MailClient, stop_daemon};
 use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::notmuch::{import_from_notmuch_cmd, import_notmuch_dump};
 use romacs_mail::db::schema::{
-    default_index_path, default_socket_path, default_tmp_dir, open_reader, open_writer,
+    default_socket_path, default_tmp_dir, index_path, open_reader, open_writer,
 };
 use romacs_mail::db::search::read_thread_page;
 use romacs_mail::model::{MailConfig, MailError, SearchReply};
@@ -65,14 +65,14 @@ fn usage() -> &'static str {
 }
 
 fn cmd_serve(args: &[String]) -> Result<(), MailError> {
-    let mut index_path = default_index_path();
+    let mut index = None;
     let mut socket_path = default_socket_path();
     let mut tmp_dir = default_tmp_dir();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--index" => {
-                index_path = PathBuf::from(next_arg(args, &mut i, "--index")?);
+                index = Some(PathBuf::from(next_arg(args, &mut i, "--index")?));
             }
             "--socket" => {
                 socket_path = PathBuf::from(next_arg(args, &mut i, "--socket")?);
@@ -85,7 +85,7 @@ fn cmd_serve(args: &[String]) -> Result<(), MailError> {
         i += 1;
     }
     run_serve(ServerPaths {
-        index_path,
+        index_path: index_path(index)?,
         socket_path,
         tmp_dir,
     })
@@ -93,13 +93,13 @@ fn cmd_serve(args: &[String]) -> Result<(), MailError> {
 
 fn cmd_index(args: &[String]) -> Result<(), MailError> {
     let mut root = String::new();
-    let mut index_path = default_index_path();
+    let mut index = None;
     let mut ignore = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--root" => next_arg(args, &mut i, "--root")?.clone_into(&mut root),
-            "--index" => index_path = PathBuf::from(next_arg(args, &mut i, "--index")?),
+            "--index" => index = Some(PathBuf::from(next_arg(args, &mut i, "--index")?)),
             "--ignore" => {
                 let pat = next_arg(args, &mut i, "--ignore")?;
                 ignore.extend(pat.split(',').map(str::to_owned));
@@ -118,6 +118,7 @@ fn cmd_index(args: &[String]) -> Result<(), MailError> {
         accounts: Vec::new(),
         extra: serde_json::Map::new(),
     };
+    let index_path = index_path(index)?;
     let _lock = romacs_mail::server::lock_offline(&index_path)?;
     let mut conn = open_writer(&index_path)?;
     let stats = index_maildir(&mut conn, &cfg, |done, total| {
@@ -141,17 +142,18 @@ fn cmd_index(args: &[String]) -> Result<(), MailError> {
 }
 
 fn cmd_import_notmuch(args: &[String]) -> Result<(), MailError> {
-    let mut index_path = default_index_path();
+    let mut index = None;
     let mut file_path: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--index" => index_path = PathBuf::from(next_arg(args, &mut i, "--index")?),
+            "--index" => index = Some(PathBuf::from(next_arg(args, &mut i, "--index")?)),
             "--file" => file_path = Some(PathBuf::from(next_arg(args, &mut i, "--file")?)),
             other => return Err(MailError::Invalid(format!("unknown flag: {other}"))),
         }
         i += 1;
     }
+    let index_path = index_path(index)?;
     let _lock = romacs_mail::server::lock_offline(&index_path)?;
     let mut conn = open_writer(&index_path)?;
     let stats = match file_path {
@@ -170,15 +172,16 @@ fn cmd_import_notmuch(args: &[String]) -> Result<(), MailError> {
 }
 
 fn cmd_train(args: &[String]) -> Result<(), MailError> {
-    let mut index_path = default_index_path();
+    let mut index = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--index" => index_path = PathBuf::from(next_arg(args, &mut i, "--index")?),
+            "--index" => index = Some(PathBuf::from(next_arg(args, &mut i, "--index")?)),
             other => return Err(MailError::Invalid(format!("unknown flag: {other}"))),
         }
         i += 1;
     }
+    let index_path = index_path(index)?;
     let _lock = romacs_mail::server::lock_offline(&index_path)?;
     let mut conn = open_writer(&index_path)?;
     conn.busy_timeout(std::time::Duration::from_mins(1))?;

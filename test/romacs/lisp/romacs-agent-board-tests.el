@@ -494,8 +494,10 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (cl-letf (((symbol-function 'romacs-agent-board--shown) #'ignore))
           (run-hooks 'romacs-agent-ui-changed-hook))
         (should (= drawn 0))
-        (cl-letf (((symbol-function 'romacs-agent-board--shown) (lambda () (current-buffer))))
-          (run-hooks 'romacs-agent-ui-changed-hook))
+        (with-temp-buffer
+          (romacs-agent-board-mode)
+          (cl-letf (((symbol-function 'romacs-agent-board--shown) (lambda () (current-buffer))))
+            (run-hooks 'romacs-agent-ui-changed-hook)))
         (should (= drawn 1))))))
 
 ;;; Live cells, selection, header, and drawer
