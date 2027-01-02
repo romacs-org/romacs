@@ -15,13 +15,13 @@
 (require 'romacs-agent-record)
 (require 'romacs-agent-transcript)
 (require 'romacs-agent-transport)
-(require 'romacs-mcp)
+(require 'romacs-rpc)
 (require 'romacs-truncate)
 
 (defun romacs-agent--claude-request (id subtype &rest fields)
   "Build a control request with ID and SUBTYPE.  FIELDS alternate keys and values."
-  (romacs-mcp--object "type" "control_request" "request_id" id
-                      "request" (apply #'romacs-mcp--object "subtype" subtype fields)))
+  (romacs-rpc-object "type" "control_request" "request_id" id
+                      "request" (apply #'romacs-rpc-object "subtype" subtype fields)))
 
 (defun romacs-agent--claude-peer (line text &optional history)
   "Read LINE's peer origin, filling missing parts from TEXT's envelope.

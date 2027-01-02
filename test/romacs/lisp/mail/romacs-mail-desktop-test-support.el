@@ -25,7 +25,7 @@
 
 (defun romacs-mail-desktop-tests--message (id message-id &rest tags)
   "A `show' message ID named MESSAGE-ID with TAGS."
-  (romacs-agent-rpc-object
+  (romacs-rpc-object
    "id" id "thread" romacs-mail-desktop-tests--thread "mail" message-id "message_id" message-id "subject" (format "Topic %d" id) "from" "Ann <ann@example.org>"
    "to" "me@example.org" "date" (+ 1764900000 id) "tags" (vconcat tags)
    "body" (format "body of %s\nsecond line\nthird line\n" message-id) "attachments" []))
@@ -45,21 +45,21 @@
   (cond
    ((and romacs-mail-desktop-tests--deaf (member method '("show" "tree"))) nil)
    ((and romacs-mail-desktop-tests--error (not (member method '("client" "configure"))))
-    (romacs-agent-rpc-error id -32000 "internal" romacs-mail-desktop-tests--error))
+    (romacs-rpc-error id -32000 "internal" romacs-mail-desktop-tests--error))
    ((member method '("show" "tree"))
     (let ((found (romacs-mail-desktop-tests--named
                   params (if (equal method "show") romacs-mail-desktop-tests--messages romacs-mail-desktop-tests--rows))))
       (if found
-          (romacs-agent-rpc-result
-           id (romacs-agent-rpc-object "thread" romacs-mail-desktop-tests--thread
+          (romacs-rpc-result
+           id (romacs-rpc-object "thread" romacs-mail-desktop-tests--thread
                                        (if (equal method "show") "messages" "rows") (vconcat found)))
-        (romacs-agent-rpc-error id -32001 "not_found" "no mail has that Message-ID"))))
+        (romacs-rpc-error id -32001 "not_found" "no mail has that Message-ID"))))
    ((equal method "tags")
-    (romacs-agent-rpc-result
-     id (romacs-agent-rpc-object
-         "tags" (vector (romacs-agent-rpc-object "tag" "inbox" "threads" 4)
-                        (romacs-agent-rpc-object "tag" "project" "threads" 3)
-                        (romacs-agent-rpc-object "tag" "travel" "threads" 2))
+    (romacs-rpc-result
+     id (romacs-rpc-object
+         "tags" (vector (romacs-rpc-object "tag" "inbox" "threads" 4)
+                        (romacs-rpc-object "tag" "project" "threads" 3)
+                        (romacs-rpc-object "tag" "travel" "threads" 2))
          "folders" [])))
    (t (romacs-mail-tests--default-handler method params id))))
 
@@ -136,12 +136,12 @@ session where the daemon has not been asked for anything."
 (defun romacs-mail-desktop-tests--events (threads)
   "What the daemon can tell the session: mail of THREADS changed, its
 status, a new connection, the tags read."
-  (run-hook-with-args 'romacs-mail-changed-functions (romacs-agent-rpc-object "threads" (vconcat threads)))
-  (run-hook-with-args 'romacs-mail-changed-functions (romacs-agent-rpc-object))
+  (run-hook-with-args 'romacs-mail-changed-functions (romacs-rpc-object "threads" (vconcat threads)))
+  (run-hook-with-args 'romacs-mail-changed-functions (romacs-rpc-object))
   (run-hook-with-args 'romacs-mail-status-functions
-                      (romacs-agent-rpc-object
-                       "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "syncing" "error" :null))
-                       "index" (romacs-agent-rpc-object "messages" 9 "threads" 9 "indexing" :null)))
+                      (romacs-rpc-object
+                       "accounts" (vector (romacs-rpc-object "name" "Work" "state" "syncing" "error" :null))
+                       "index" (romacs-rpc-object "messages" 9 "threads" 9 "indexing" :null)))
   (run-hooks 'romacs-mail-reconnect-functions)
   (run-hooks 'romacs-mail-tags-functions))
 
@@ -196,7 +196,7 @@ message left so."
 
 (defun romacs-mail-desktop-tests--drop ()
   "Have the daemon drop the connection, and wait until that is noticed."
-  (romacs-agent-rpc-close romacs-mail-desktop-tests--peer)
+  (romacs-rpc-close romacs-mail-desktop-tests--peer)
   (should (romacs-mail-tests--wait (lambda () (and (null romacs-mail--conn) romacs-mail--reconnect-timer)))))
 
 (defun romacs-mail-desktop-tests--reconnect ()

@@ -15,7 +15,7 @@
 (require 'romacs-agent-agy-tools)
 (require 'romacs-agent-core)
 (require 'romacs-agent-driver)
-(require 'romacs-agent-rpc)
+(require 'romacs-rpc)
 
 ;;; Permission options and questions
 
@@ -154,7 +154,7 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
 
 (defun romacs-agent--agy-elicitation-content (params answers &optional chosen)
   "Encode ANSWERS for PARAMS using CHOSEN for multi-select boundaries."
-  (let ((content (romacs-mcp--object)))
+  (let ((content (romacs-rpc-object)))
     (dolist (f (romacs-agent--agy-elicitation-fields params) content)
       (let* ((raw (string-trim (or (cdr (assoc (plist-get f :question) answers)) "")))
              (id (plist-get f :id))
@@ -175,7 +175,7 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
 (defun romacs-agent--agy-elicitation-given-answers (params result)
   "Extract question-to-answer hash table from `elicitation/create' RESULT, or nil."
   (let ((content (and (hash-table-p result) (gethash "content" result)))
-        (table (romacs-mcp--object)))
+        (table (romacs-rpc-object)))
     (when (hash-table-p content)
       (dolist (f (romacs-agent--agy-elicitation-fields params))
         (let* ((val (romacs-agent--value (gethash (plist-get f :id) content)))
@@ -241,22 +241,22 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
   (pcase-let* ((`(,wire ,method ,params . ,_) (gethash request-id (romacs-agent-approvals session)))
                (answers (and (consp allow) (plist-get allow :answers)))
                (always (and (consp allow) (plist-get allow :always))))
-    (romacs-agent-rpc-result
+    (romacs-rpc-result
      wire
      (if (equal method "elicitation/create")
          (let ((content (and allow (romacs-agent--agy-elicitation-content
                                    params answers (and (consp allow) (plist-get allow :chosen))))))
            (if (and content (> (hash-table-count content) 0))
-               (romacs-mcp--object "action" "accept" "content" content)
-             (romacs-mcp--object "action" "cancel")))
+               (romacs-rpc-object "action" "accept" "content" content)
+             (romacs-rpc-object "action" "cancel")))
        (let ((option (if (and (equal method "session/request_permission")
                               (romacs-agent--agy-interaction-p params))
                          (and allow (romacs-agent--agy-interaction-option-id params answers))
                        (romacs-agent--agy-option-id
                         (and (hash-table-p params) (gethash "options" params)) allow always))))
-         (romacs-mcp--object
-          "outcome" (if option (romacs-mcp--object "outcome" "selected" "optionId" option)
-                      (romacs-mcp--object "outcome" "cancelled"))))))))
+         (romacs-rpc-object
+          "outcome" (if option (romacs-rpc-object "outcome" "selected" "optionId" option)
+                      (romacs-rpc-object "outcome" "cancelled"))))))))
 
 (defun romacs-agent--agy-decode-input-reply (object id state request)
   "Decode JSON-RPC reply OBJECT for ID written to `agy acp'."

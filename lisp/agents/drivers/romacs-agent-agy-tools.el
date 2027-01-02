@@ -16,7 +16,7 @@
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-record)
 (require 'romacs-agent-shell)
-(require 'romacs-mcp)
+(require 'romacs-rpc)
 (require 'romacs-truncate)
 
 ;;; Tool names, inputs and output
@@ -42,7 +42,7 @@
   "Convert `read_file' ARGS into a Read row's input object."
   (let* ((start (romacs-agent--value (gethash "StartLine" args)))
          (end (romacs-agent--value (gethash "EndLine" args)))
-         (input (romacs-mcp--object "file_path" (or (romacs-agent--value (gethash "Path" args)) ""))))
+         (input (romacs-rpc-object "file_path" (or (romacs-agent--value (gethash "Path" args)) ""))))
     (when (integerp start) (puthash "offset" start input))
     (when (and (integerp start) (integerp end) (>= end start))
       (puthash "limit" (1+ (- end start)) input))
@@ -77,7 +77,7 @@
 
 (defun romacs-agent--agy-tool-subagent-input (args)
   "Convert `invoke_subagent' ARGS into an Agent row's input object."
-  (let ((input (romacs-mcp--object "description" (romacs-agent--agy-subagent-title args)))
+  (let ((input (romacs-rpc-object "description" (romacs-agent--agy-subagent-title args)))
         (sub-type (romacs-agent--agy-subagent-type args))
         (prompt (gethash "Prompt" args)))
     (when sub-type (puthash "subagent_type" sub-type input))
@@ -104,28 +104,28 @@
   (let* ((recipient (romacs-agent--value (gethash "Recipient" args)))
          (entry (or (romacs-agent--agy-subagent-entry subagents recipient)
                     (romacs-agent--agy-subagent-entry retired recipient)))
-         (input (romacs-mcp--object "recipient" (or recipient "")
+         (input (romacs-rpc-object "recipient" (or recipient "")
                                     "message" (or (romacs-agent--value (gethash "Message" args)) ""))))
     (when (nth 2 entry) (puthash "recipient_title" (nth 2 entry) input))
     input))
 
 (defun romacs-agent--agy-tool-manage-input (args)
   "Convert `manage_subagents' ARGS into a `Manage subagents' input object."
-  (let ((input (romacs-mcp--object "action" (or (romacs-agent--value (gethash "Action" args)) "list")))
+  (let ((input (romacs-rpc-object "action" (or (romacs-agent--value (gethash "Action" args)) "list")))
         (ids (romacs-agent--value (gethash "ConversationIds" args))))
     (when (vectorp ids) (puthash "conversation_ids" ids input))
     input))
 
 (defun romacs-agent--agy-tool-define-input (args)
   "Convert `define_subagent' ARGS into a `Define subagent' input object."
-  (let ((input (romacs-mcp--object "name" (or (romacs-agent--value (gethash "Name" args)) "subagent")))
+  (let ((input (romacs-rpc-object "name" (or (romacs-agent--value (gethash "Name" args)) "subagent")))
         (desc (romacs-agent--value (gethash "Description" args))))
     (when (stringp desc) (puthash "description" desc input))
     input))
 
 (defun romacs-agent--agy-write-input (args update)
   "Convert `write_file' ARGS and UPDATE into a Write row's input object."
-  (let ((input (romacs-mcp--object "file_path" (or (romacs-agent--value (gethash "Path" args)) "")
+  (let ((input (romacs-rpc-object "file_path" (or (romacs-agent--value (gethash "Path" args)) "")
                                    "content" (or (romacs-agent--value (gethash "Content" args)) ""))))
     (when (eq (romacs-agent--value (gethash "Overwrite" args)) t) (puthash "overwrite" t input))
     (when (eq (romacs-agent--value (gethash "Append" args)) t) (puthash "append" t input))
@@ -144,14 +144,14 @@
 
 (defun romacs-agent--agy-edit-pair (edit)
   "Normalize the old and new strings of one EDIT."
-  (romacs-mcp--object "old_string" (or (romacs-agent--value (gethash "Target" edit)) "")
+  (romacs-rpc-object "old_string" (or (romacs-agent--value (gethash "Target" edit)) "")
                       "new_string" (or (romacs-agent--value (gethash "Replacement" edit)) "")))
 
 (defun romacs-agent--agy-edit-input (args)
   "Keep each replacement in ARGS distinct for approval and display."
   (let* ((edits (gethash "Edits" args))
          (input (if (and (vectorp edits) (> (length edits) 0) (cl-every #'hash-table-p edits))
-                    (romacs-mcp--object "edits" (vconcat (mapcar #'romacs-agent--agy-edit-pair edits)))
+                    (romacs-rpc-object "edits" (vconcat (mapcar #'romacs-agent--agy-edit-pair edits)))
                   (romacs-agent--agy-edit-pair args))))
     (puthash "file_path" (or (romacs-agent--value (gethash "Path" args)) "") input)
     input))
@@ -163,7 +163,7 @@ as every harness's chat knows it."
         (tool (romacs-agent--agy-non-blank (gethash "ToolName" args)))
         (input (gethash "Arguments" args)))
     (if (and server tool)
-        (list (format "mcp__%s__%s" server tool) (if (hash-table-p input) input (romacs-mcp--object)))
+        (list (format "mcp__%s__%s" server tool) (if (hash-table-p input) input (romacs-rpc-object)))
       (list "call_mcp_tool" args))))
 
 (defun romacs-agent--agy-tool (update &optional subagents retired resolved-name)
@@ -173,7 +173,7 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
   (let ((name (or resolved-name (romacs-agent--agy-update-tool-name update) "tool"))
         (args (or (and (hash-table-p (gethash "args" update)) (gethash "args" update))
                   (and (hash-table-p (gethash "rawInput" update)) (gethash "rawInput" update))
-                  (romacs-mcp--object))))
+                  (romacs-rpc-object))))
     (pcase name
       ("run_command"
        (let ((input (copy-hash-table args)))
@@ -191,13 +191,13 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
       ("edit_file" (list "Edit" (romacs-agent--agy-edit-input args)))
       ("write_file" (list "Write" (romacs-agent--agy-write-input args update)))
       ("grep_search"
-       (list "Grep" (romacs-mcp--object "pattern" (or (romacs-agent--value (gethash "Query" args)) "")
+       (list "Grep" (romacs-rpc-object "pattern" (or (romacs-agent--value (gethash "Query" args)) "")
                                         "path" (romacs-agent--value (gethash "SearchPath" args)))))
       ("find_by_name"
-       (list "Glob" (romacs-mcp--object "pattern" (or (romacs-agent--value (gethash "Pattern" args)) "")
+       (list "Glob" (romacs-rpc-object "pattern" (or (romacs-agent--value (gethash "Pattern" args)) "")
                                         "path" (romacs-agent--value (gethash "SearchDirectory" args)))))
-      ("search_web" (list "WebSearch" (romacs-mcp--object "query" (or (romacs-agent--value (gethash "query" args)) ""))))
-      ("read_url" (list "WebFetch" (romacs-mcp--object "url" (or (romacs-agent--value (gethash "Url" args))
+      ("search_web" (list "WebSearch" (romacs-rpc-object "query" (or (romacs-agent--value (gethash "query" args)) ""))))
+      ("read_url" (list "WebFetch" (romacs-rpc-object "url" (or (romacs-agent--value (gethash "Url" args))
                                                                  (romacs-agent--value (gethash "url" args)) ""))))
       ("invoke_subagent" (list "Agent" (romacs-agent--agy-tool-subagent-input args)))
       ("send_message" (list "Message subagent" (romacs-agent--agy-tool-message-input args subagents retired)))

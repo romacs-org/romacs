@@ -6,7 +6,7 @@
 (require 'ert)
 (require 'ert-x)
 (require 'cl-lib)
-(require 'romacs-agent-rpc)
+(require 'romacs-rpc)
 (require 'romacs-mail)
 (require 'romacs-mail-home)
 (require 'romacs-mail-search)
@@ -80,7 +80,7 @@ Any request can confirm completion, even after we have asked again."
     (while (and (not done) (< (float-time) deadline))
       (let ((reply-deadline (min deadline (+ (float-time) 2.0))) (replied nil))
         (romacs-mail-request
-         "status" (romacs-agent-rpc-object)
+         "status" (romacs-rpc-object)
          (lambda (res err)
            (let ((index (and (hash-table-p res) (gethash "index" res))))
              (when (and index (eql (gethash "messages" index) count) (eq (gethash "indexing" index) :null))
@@ -245,7 +245,7 @@ a daemon with an empty index that the editor finds by itself."
 (defun romacs-mail-identity-tests--tagged (tag)
   "The names of the messages that have TAG once the daemon did what it was asked."
   (let ((done nil))
-    (romacs-mail-request "status" (romacs-agent-rpc-object) (lambda (&rest _) (setq done t)))
+    (romacs-mail-request "status" (romacs-rpc-object) (lambda (&rest _) (setq done t)))
     (should (romacs-mail-e2e--wait (lambda () done)))
     (mapcar (lambda (row) (string-remove-suffix "@example.org" (romacs-mail-message-id (car row))))
             (romacs-mail-identity-tests--rows
