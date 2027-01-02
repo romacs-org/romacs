@@ -81,7 +81,7 @@ Signal error if there are problems creating it."
   (let ((comment (car record)) (tags (cdr record)))
     (pcase-dolist (`(,kind ,value) (nreverse edits))
       (pcase kind
-        ('comment (setq comment value))
+        ('comment (setq comment (unless (string-empty-p value) value)))
         ('remove (setq tags (remove value tags)))
         ('add (dolist (tag (split-string value ";" t))
                 (unless (member tag tags)
@@ -96,16 +96,23 @@ Signal error if there are problems creating it."
   (dolist (tag (cdr record)) (insert ";" tag))
   (insert "\n"))
 
+(defun image-dired--pending-edits (changes)
+  "Validate CHANGES before opening the database and group edits by filename."
+  (let ((pending (make-hash-table :test #'equal)))
+    (pcase-dolist (`(,file . ,edit) changes)
+      (when (string-match-p "[;\n]" file)
+        (user-error "Image-Dired cannot store filenames containing semicolons or newlines: %S" file))
+      (push edit (gethash file pending)))
+    pending))
+
 (defun image-dired--metadata (&optional changes)
   "Read the database once into a table of FILE to (COMMENT . TAGS).
 Apply CHANGES, a list of (FILE KIND VALUE), saving changed rows together."
-  (image-dired-sane-db-file)
-  (image-dired--with-db-file
-    (let ((index (make-hash-table :test #'equal))
-          (pending (make-hash-table :test #'equal))
-          (case-fold-search nil))
-      (dolist (change changes)
-        (push (cdr change) (gethash (car change) pending)))
+  (let ((pending (image-dired--pending-edits changes))
+        (index (make-hash-table :test #'equal)))
+    (image-dired-sane-db-file)
+    (image-dired--with-db-file
+      (setq-local case-fold-search nil)
       (set-buffer-modified-p nil)
       (while (re-search-forward "^\\([^;\n]+\\);\\(.*\\)$" nil t)
         (let* ((file (match-string 1))
@@ -113,7 +120,8 @@ Apply CHANGES, a list of (FILE KIND VALUE), saving changed rows together."
                (edits (gethash file pending))
                (record (if edits (image-dired--change-record old edits) old)))
           (when edits (remhash file pending))
-          (puthash file record index)
+          ;; Reads and edits both use the first row for a filename.
+          (unless (gethash file index) (puthash file record index))
           (unless (equal old record)
             (delete-region (pos-bol) (pos-bol 2))
             (when record (image-dired--insert-record file record)))))

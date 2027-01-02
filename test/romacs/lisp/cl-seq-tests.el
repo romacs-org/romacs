@@ -15,20 +15,22 @@
           (should (eq (apply #'cl-nsubstitute 9 1 input keys) input))
           (should (equal input expected)))))))
 
-(defun cl-seq-tests--reverse-cost (n clock)
-  "Measure the cost of finding the only match at the head of N cells."
+(defun cl-seq-tests--reverse-cost (n)
+  "Count instructions or key visits to find the only match at the head of N cells."
   (let* ((input (cons 1 (make-list (1- n) 0)))
-         (before (funcall clock)))
-    (cl-nsubstitute 2 1 input :from-end t :count 1)
-    (prog1 (- (funcall clock) before)
+         (before (romacs-instructions))
+         (visits 0))
+    (cl-nsubstitute 2 1 input :from-end t :count 1
+                    :key (unless before (lambda (item) (cl-incf visits) item)))
+    (prog1 (if before (- (romacs-instructions) before) visits)
+      (unless before (should (= visits n)))
       (should (= (car input) 2)))))
 
 (ert-deftest cl-seq-nsubstitute-from-end-scales-linearly ()
-  (let ((clock (if (romacs-instructions) #'romacs-instructions #'float-time))
-        (gc-cons-threshold most-positive-fixnum))
-    (cl-seq-tests--reverse-cost 32 clock)
-    (let ((small (cl-loop repeat 3 minimize (cl-seq-tests--reverse-cost 2048 clock)))
-          (large (cl-loop repeat 3 minimize (cl-seq-tests--reverse-cost 4096 clock))))
+  (let ((gc-cons-threshold most-positive-fixnum))
+    (cl-seq-tests--reverse-cost 32)
+    (let ((small (cl-loop repeat 3 minimize (cl-seq-tests--reverse-cost 2048)))
+          (large (cl-loop repeat 3 minimize (cl-seq-tests--reverse-cost 4096))))
       (should (< large (* 3 small))))))
 
 ;;; cl-seq-tests.el ends here

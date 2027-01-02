@@ -29,6 +29,40 @@
   "FILE's tags in the database."
   (remove "" (image-dired-list-tags file)))
 
+(defun image-dired-edit-tests--database ()
+  "Return the database bytes without decoding them."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally image-dired-tags-db-file)
+    (buffer-string)))
+
+(ert-deftest image-dired-metadata-rejects-unrepresentable-filenames-before-writing ()
+  (image-dired-edit-tests--with-form
+   (let ((before (image-dired-edit-tests--database)))
+     (dolist (file (list (concat b ";extra") (concat b "\nextra")))
+       (should-error (image-dired-write-comments (list (cons a "changed") (cons file "new")))
+                     :type 'user-error)
+       (should-error (image-dired-remove-tag (list a file) "pet") :type 'user-error)
+       (should (equal before (image-dired-edit-tests--database)))))))
+
+(ert-deftest image-dired-metadata-reads-and-updates-the-first-duplicate ()
+  (image-dired-edit-tests--with-form
+   (let ((duplicate (concat a ";comment:second;other\n")))
+     (write-region duplicate nil image-dired-tags-db-file t 'silent)
+     (should (equal (image-dired-get-comment a) "a cat"))
+     (image-dired-write-comments (list (cons a "first")))
+     (should (equal (image-dired-get-comment a) "first"))
+     (should (equal (image-dired-edit-tests--database)
+                    (concat a ";comment:first;pet;c++\n" duplicate))))))
+
+(ert-deftest image-dired-metadata-clearing-comments-keeps-only-tagged-rows ()
+  (image-dired-edit-tests--with-form
+   (image-dired-write-comments (list (cons b "only comment")))
+   (image-dired-write-comments (list (cons a "") (cons b "")))
+   (should-not (image-dired-get-comment a))
+   (should-not (image-dired-get-comment b))
+   (should (equal (image-dired-edit-tests--database) (concat a ";pet;c++\n")))))
+
 (ert-deftest image-dired-metadata-matches-whole-filenames ()
   (image-dired-edit-tests--with-form
    (let ((short (string-remove-suffix ".jpg" a)))
@@ -60,7 +94,7 @@
    (image-dired-remove-tag (list a b) "cat")
    (should (equal (image-dired-edit-tests--tags a) '("pet" "c++" "cathedral" "Cat")))
    (should-not (image-dired-edit-tests--tags b))
-   (should (equal (with-temp-buffer (insert-file-contents image-dired-tags-db-file) (buffer-string))
+   (should (equal (image-dired-edit-tests--database)
                   (concat a ";comment:a cat;pet;c++;cathedral;Cat\n")))))
 
 (defun image-dired-edit-tests--io (operation)
@@ -122,7 +156,7 @@
    (should (equal (image-dired-edit-tests--io #'image-dired-edit-save) '(1 1)))
    (should (equal (image-dired-edit-tests--tags a) '("dog")))
    (should (equal (image-dired-get-comment b) "sea"))
-   (should (equal (with-temp-buffer (insert-file-contents image-dired-tags-db-file) (buffer-string))
+   (should (equal (image-dired-edit-tests--database)
                   (concat a ";comment:new a cat;dog\nother;left\n" b ";comment:sea;keep\nlast;right\n")))))
 
 (ert-deftest image-dired-edit-saves-what-changed-and-only-that ()
@@ -147,10 +181,10 @@
 (ert-deftest image-dired-edit-cancel-and-an-untouched-form-write-nothing ()
   (dolist (key '("C-c C-k" "C-c C-c"))
     (image-dired-edit-tests--with-form
-     (let ((before (with-temp-buffer (insert-file-contents image-dired-tags-db-file) (buffer-string))))
+     (let ((before (image-dired-edit-tests--database)))
        (when (equal key "C-c C-k") (insert "never "))
        (image-dired-edit-tests--key key)
-       (should (equal before (with-temp-buffer (insert-file-contents image-dired-tags-db-file) (buffer-string))))))))
+       (should (equal before (image-dired-edit-tests--database)))))))
 
 (ert-deftest image-dired-edit-takes-text-in-its-fields-alone ()
   (image-dired-edit-tests--with-form

@@ -441,14 +441,14 @@ This affects the following commands:
                          (file-name-nondirectory thumb-file)))
     thumb-file))
 
-(defun image-dired-insert-thumbnail (file original-file-name
-                                          associated-dired-buffer)
+(defun image-dired-insert-thumbnail (file original-file-name associated-dired-buffer)
   "Insert thumbnail image FILE.
 Add text properties ORIGINAL-FILE-NAME, ASSOCIATED-DIRED-BUFFER."
   (image-dired--insert-thumbnail file original-file-name associated-dired-buffer
                                  (gethash original-file-name (image-dired--metadata))))
 
 (defun image-dired--insert-thumbnail (file original-file-name associated-dired-buffer record)
+  "Insert thumbnail FILE for ORIGINAL-FILE-NAME with its Dired buffer and metadata RECORD."
   (let ((beg (point)))
     (image-dired-insert-image
      file
@@ -461,6 +461,7 @@ Add text properties ORIGINAL-FILE-NAME, ASSOCIATED-DIRED-BUFFER."
      image-dired-thumb-relief image-dired-thumb-margin)
     (add-text-properties
      beg (point)
+     ;; Disable `image-map' so thumbnail commands handle clicks.
      (list 'image-dired-thumbnail t 'keymap nil
            'original-file-name original-file-name
            'associated-dired-buffer associated-dired-buffer
