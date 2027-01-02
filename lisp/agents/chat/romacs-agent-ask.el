@@ -198,10 +198,9 @@ keys act on: its face, and the host's box under it."
         (save-excursion
           (forward-line 0)
           (recenter (if (< (point) (window-start)) 0 -1)))))
-    (let ((row (count-screen-lines (window-start window) (line-beginning-position) nil window))
-          (frame (window-frame window)))
-      (unless (eq (frame-parameter frame 'romacs-layer-selection) row)
-        (set-frame-parameter frame 'romacs-layer-selection row)))))
+    (romacs-floater-select-row
+     (window-frame window)
+     (count-screen-lines (window-start window) (line-beginning-position) nil window))))
 
 (defun romacs-agent-ask--draw (&optional select)
   "Draw the layer with point on SELECT, the current row or the first."
