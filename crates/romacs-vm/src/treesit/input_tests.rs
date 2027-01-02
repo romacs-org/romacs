@@ -11,7 +11,8 @@ fn a_parse_reads_on_inside_raw_bytes_and_surrogates() {
     // Two raw bytes, a surrogate and a character past Unicode among Greek,
     // in a grammar without a scanner of its own.
     let bytes = b"[\"\xce\xb1\xc1\xbf\xc0\x80\", \xed\xa0\x80, \xf4\x90\x80\x80 \xc1\xa9]";
-    let piece = romacs_store::TextPiece::from_internal(bytes.to_vec()).expect("text a buffer holds");
+    let piece =
+        romacs_store::TextPiece::from_internal(bytes.to_vec()).expect("text a buffer holds");
     let text = FrozenText::of(&romacs_store::Text::new(&piece));
     let json = romacs_grammars::BUNDLED.iter().find(|grammar| grammar.name == "json").expect("a bundled grammar");
     let wanted = Arc::new(());

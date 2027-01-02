@@ -228,8 +228,8 @@ fn bounded_raw_conversion_and_motion_work() {
         raw.push(if b == b'\n' { 0x0b } else { b });
     }
     let mut text = crate::text::Text::new(&[]).unwrap();
-    text.replace_piece(ByteOffset(0)..ByteOffset(0), romacs_store::BytePiece::from_raw(raw.clone()).into_raw_text())
-        .unwrap();
+    let piece = romacs_store::BytePiece::from_raw(raw.clone()).into_raw_text();
+    text.replace_piece(ByteOffset(0)..ByteOffset(0), piece).unwrap();
     let before = text.body.cursor.borrow().work();
     for (i, &b) in raw.iter().enumerate() {
         let want = if b < 0x80 { u32::from(b) } else { 0x3F_FF_00 + u32::from(b) };

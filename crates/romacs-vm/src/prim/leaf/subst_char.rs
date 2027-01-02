@@ -124,7 +124,9 @@ impl Leaf<'_> {
                     }
                     substitute_hits(&mut buf, chunk_start, &hits[start_hit..hit_idx], replacement);
                     let piece: Piece = if multibyte {
-                        TextPiece::from_internal(buf).map_err(|e| Fault::Error(format!("{e:?}")))?.into()
+                        TextPiece::from_internal(buf)
+                            .map_err(|e| Fault::Error(format!("{e:?}")))?
+                            .into()
                     } else {
                         BytePiece::from_raw(buf).into()
                     };

@@ -313,7 +313,11 @@ impl Leaf<'_> {
     }
 
     /// PIECE classified from where the last poll stopped it.
-    fn scan_file_text(&mut self, piece: &romacs_store::BytePiece, nul_is_bytes: bool) -> std::result::Result<FileText, Fault> {
+    fn scan_file_text(
+        &mut self,
+        piece: &romacs_store::BytePiece,
+        nul_is_bytes: bool,
+    ) -> std::result::Result<FileText, Fault> {
         let mut scan = FileTextScan::new(nul_is_bytes);
         let mut scanned = 0usize;
         let mut stop = self.native_stop();

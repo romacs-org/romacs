@@ -426,7 +426,10 @@ impl Leaf<'_> {
         let data::Object::FileChunks(piece) = self.vm.objects.entry_mut(index) else {
             return None;
         };
-        Some(std::mem::replace(&mut **piece, romacs_store::BytePiece::octets(&[])))
+        Some(std::mem::replace(
+            &mut **piece,
+            romacs_store::BytePiece::octets(&[]),
+        ))
     }
 
     /// Copy the 1 KiB head and optional 15 KiB tail sample from a `FileChunks`
@@ -556,7 +559,9 @@ impl Leaf<'_> {
         let file = match (bytes, self.take_file_chunks(bytes)) {
             (Value::NIL, _) => None,
             (_, Some(piece)) => Some(piece),
-            (_, None) => Some(romacs_store::BytePiece::octets(self.string_view(bytes)?.bytes())),
+            (_, None) => Some(romacs_store::BytePiece::octets(
+                self.string_view(bytes)?.bytes(),
+            )),
         };
         let Some((mut text, at, markers)) = kept else {
             return file.map_or(Ok(()), |piece| self.fileio_fill_piece(piece));
@@ -607,8 +612,14 @@ impl Leaf<'_> {
     }
 
     /// GNU `insert_from_gap_1` into the empty current unibyte buffer from a store PIECE.
-    pub fn fileio_fill_piece(&mut self, piece: romacs_store::BytePiece) -> std::result::Result<(), Fault> {
-        self.vm.current_text_mut().and_then(|mut t| t.fill_raw_piece(piece)).map_err(Fault::Error)
+    pub fn fileio_fill_piece(
+        &mut self,
+        piece: romacs_store::BytePiece,
+    ) -> std::result::Result<(), Fault> {
+        self.vm
+            .current_text_mut()
+            .and_then(|mut t| t.fill_raw_piece(piece))
+            .map_err(Fault::Error)
     }
 
     /// `decide_coding_unwind`'s zero-copy text extraction: returns either a

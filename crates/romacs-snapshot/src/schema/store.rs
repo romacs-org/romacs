@@ -4,7 +4,10 @@ use super::{Schema, Settle, Walk};
 use crate::copy::{Copier, Partial, broken, next_field, unbox};
 use romacs_store::overlays::Overlays;
 use romacs_store::props::Prop;
-use romacs_store::{Buffer, BytePiece, Op, OverlayEdit, Piece, PropSet, ReadCursor, Runs, Slice, Text, TextPiece, Value};
+use romacs_store::{
+    Buffer, BytePiece, Op, OverlayEdit, Piece, PropSet, ReadCursor, Runs, Slice, Text, TextPiece,
+    Value,
+};
 use std::any::Any;
 
 impl<V: Value + Schema> Schema for Buffer<V> {
@@ -29,7 +32,10 @@ impl<V: Value + Schema> Schema for Buffer<V> {
         if p.fields.is_empty() {
             let text = self.text();
             let len = text.len_bytes();
-            let mut made = p.made.take().map_or_else(|| Text::from(&rebuild(text.is_multibyte(), [])), unbox);
+            let mut made = p
+                .made
+                .take()
+                .map_or_else(|| Text::from(&rebuild(text.is_multibyte(), [])), unbox);
             // Each source slice ends on a character boundary. Reindex its
             // complete internal bytes here, before checking the deadline.
             for bytes in copy_chunks(text, p.at) {
@@ -59,7 +65,10 @@ fn copy_chunks(text: &Text, start: usize) -> impl Iterator<Item = Vec<u8>> {
     text.chunks(start..text.len_bytes())
         .unwrap_or_else(|_| broken("store buffer chunk boundary corrupted"))
         .map(move |(slice, _)| match slice {
-            Slice::Raw(bytes) if multibyte => BytePiece::octets(bytes).into_raw_text().to_internal().into_owned(),
+            Slice::Raw(bytes) if multibyte => BytePiece::octets(bytes)
+                .into_raw_text()
+                .to_internal()
+                .into_owned(),
             Slice::Raw(_) | Slice::Utf8(_) | Slice::Verbatim(_) => slice.as_bytes().to_vec(),
         })
 }
@@ -271,7 +280,11 @@ mod tests {
         let raw = BytePiece::from_raw_chunks(chunks.clone());
         let mixed = BytePiece::from_raw(chunks.concat()).decode_utf8_mixed();
         let utf8 = TextPiece::from_string("abλ😀".repeat(50000));
-        for (piece, multibyte) in [(Piece::from(raw), false), (mixed.into(), true), (utf8.into(), true)] {
+        for (piece, multibyte) in [
+            (Piece::from(raw), false),
+            (mixed.into(), true),
+            (utf8.into(), true),
+        ] {
             let mut buf = Buffer::from_text(Text::from(&piece));
             let len = buf.text().len_bytes();
             assert!(buf.put_props(1..len, &[(Key(2), TestVal(11), Typed::None)]));

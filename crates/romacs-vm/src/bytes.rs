@@ -265,12 +265,17 @@ impl ByteBuffer {
     /// none of this evaporates, go to BEG.
     pub(crate) fn take_piece_unmodified(&mut self) -> Result<BytePiece> {
         let len = self.len_bytes();
-        let piece = self.store_text().to_piece().into_bytes().map_err(|e| crate::text::edit_error(&e))?;
+        let piece = self
+            .store_text()
+            .to_piece()
+            .into_bytes()
+            .map_err(|e| crate::text::edit_error(&e))?;
         // Before the text changes, as it can fail, and by the bytes it still mirrors.
         if let Some(mirror) = &mut self.mirror {
             mirror.replace(&(0..len), &[])?;
         }
-        self.own.replace_octets(0..len, BytePiece::octets(&[]), false)?;
+        self.own
+            .replace_octets(0..len, BytePiece::octets(&[]), false)?;
         self.point = ByteOffset(0);
         self.restriction = ByteOffset(0)..ByteOffset(0);
         self.had_intervals = false;
@@ -308,8 +313,16 @@ impl ByteBuffer {
         ByteBuffer { own, held: None, mirror: None }
     }
     /// A unibyte buffer holding BYTES, with STATE and `PER_BUFFER`.
-    pub(crate) fn from_bytes(state: BufferState, per_buffer: crate::forwarded::PerBuffer, bytes: &[u8]) -> Self {
-        Self::from_store(state, per_buffer, StoreBuf::unibyte(&BytePiece::octets(bytes)))
+    pub(crate) fn from_bytes(
+        state: BufferState,
+        per_buffer: crate::forwarded::PerBuffer,
+        bytes: &[u8],
+    ) -> Self {
+        Self::from_store(
+            state,
+            per_buffer,
+            StoreBuf::unibyte(&BytePiece::octets(bytes)),
+        )
     }
     /// An empty buffer's storage, with STATE.
     pub(crate) fn empty(state: BufferState, per_buffer: crate::forwarded::PerBuffer) -> Self {
@@ -342,8 +355,14 @@ impl ByteBuffer {
     }
     /// Replace R with PIECE; with `BEFORE_MARKERS` an insertion leaves
     /// every marker at it after the new bytes.
-    pub(crate) fn replace_piece(&mut self, r: Range<ByteOffset>, piece: BytePiece, before_markers: bool) -> Result<()> {
-        self.replace_piece_emptied(r, piece, before_markers).map(drop)
+    pub(crate) fn replace_piece(
+        &mut self,
+        r: Range<ByteOffset>,
+        piece: BytePiece,
+        before_markers: bool,
+    ) -> Result<()> {
+        self.replace_piece_emptied(r, piece, before_markers)
+            .map(drop)
     }
     fn replace_piece_emptied(
         &mut self,
@@ -456,7 +475,11 @@ mod tests {
     fn text_the_bytes_cannot_hold_deletes_nothing() {
         let mut b = ByteBuffer::from_bytes(BufferState::default(), PerBuffer::default(), b"abc");
         let text = romacs_store::TextPiece::plain("é");
-        assert!(b.own.replace_piece_with_bias(ByteOffset(0)..ByteOffset(2), text, false).is_err());
+        assert!(
+            b.own
+                .replace_piece_with_bias(ByteOffset(0)..ByteOffset(2), text, false)
+                .is_err()
+        );
         assert_eq!(b.all_bytes().as_ref(), b"abc");
     }
 }

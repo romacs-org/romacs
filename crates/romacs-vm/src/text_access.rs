@@ -219,12 +219,16 @@ impl<'a> TextRef<'a> {
             return Ok(romacs_store::BytePiece::octets(bytes).into());
         }
         if !multibyte {
-            return Ok(romacs_store::BytePiece::octets(bytes).into_raw_text().into());
+            return Ok(romacs_store::BytePiece::octets(bytes)
+                .into_raw_text()
+                .into());
         }
-        romacs_store::TextPiece::internal(bytes).map(Into::into).map_err(|unheld| {
-            let pos = self.char_of_byte(self.point()).map_or(0, |c| c.0) + 1;
-            crate::text::unheld_message(&unheld, pos)
-        })
+        romacs_store::TextPiece::internal(bytes)
+            .map(Into::into)
+            .map_err(|unheld| {
+                let pos = self.char_of_byte(self.point()).map_or(0, |c| c.0) + 1;
+                crate::text::unheld_message(&unheld, pos)
+            })
     }
 
     /// Number of newlines before byte AT (0-based line index).
@@ -399,7 +403,9 @@ impl<'a> TextMut<'a> {
     pub(crate) fn replace_piece(&mut self, r: Range<ByteOffset>, piece: romacs_store::Piece) -> Result<()> {
         let refused = |e| crate::text::edit_error(&e);
         match self {
-            Self::Multibyte(b) => b.replace_piece_with_bias(r, piece.into_text().map_err(refused)?, false),
+            Self::Multibyte(b) => {
+                b.replace_piece_with_bias(r, piece.into_text().map_err(refused)?, false)
+            }
             Self::Unibyte(b) => b.replace_piece(r, piece.into_bytes().map_err(refused)?, false),
         }
     }

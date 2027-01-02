@@ -547,7 +547,8 @@ impl Text {
         before_markers: bool,
     ) -> Result<Vec<romacs_store::overlays::OverlayId>> {
         self.validate_range(&r)?;
-        let piece = TextPiece::internal(inserted).map_err(|unheld| self.body.unheld(r.start, &unheld))?;
+        let piece =
+            TextPiece::internal(inserted).map_err(|unheld| self.body.unheld(r.start, &unheld))?;
         self.replace_piece_checked(r, piece, before_markers)
     }
     #[cfg(test)]
@@ -555,7 +556,12 @@ impl Text {
         self.replace_piece_with_bias(r, piece, false)
     }
     /// Replace character-boundary range R with a pre-built store PIECE and explicit marker bias.
-    pub(crate) fn replace_piece_with_bias(&mut self, r: Range<ByteOffset>, piece: TextPiece, before_markers: bool) -> Result<()> {
+    pub(crate) fn replace_piece_with_bias(
+        &mut self,
+        r: Range<ByteOffset>,
+        piece: TextPiece,
+        before_markers: bool,
+    ) -> Result<()> {
         self.validate_range(&r)?;
         let _ = self.replace_piece_checked(r, piece, before_markers)?;
         Ok(())
@@ -598,7 +604,8 @@ impl Text {
     /// the restriction kept at their characters.
     pub(crate) fn rewrite_unanchored(&mut self, r: Range<ByteOffset>, replacement: &[u8]) -> Result<()> {
         self.validate_range(&r)?;
-        let piece = TextPiece::internal(replacement).map_err(|unheld| self.body.unheld(r.start, &unheld))?;
+        let piece = TextPiece::internal(replacement)
+            .map_err(|unheld| self.body.unheld(r.start, &unheld))?;
         let ins_len = piece.len();
         let (start, old) = (r.start.0, r.end.0);
         let shift = |p: ByteOffset| if p.0 < old { p } else { ByteOffset(p.0 - (old - start) + ins_len) };
@@ -619,7 +626,12 @@ impl Text {
     /// `TextBody::overwrite_piece` of R by a prebuilt PIECE with precomputed
     /// changed-character width CHARGE, recorded for tree-sitter and edit
     /// tracking.
-    pub(crate) fn overwrite_piece(&mut self, r: Range<ByteOffset>, piece: TextPiece, charge: usize) -> Result<()> {
+    pub(crate) fn overwrite_piece(
+        &mut self,
+        r: Range<ByteOffset>,
+        piece: TextPiece,
+        charge: usize,
+    ) -> Result<()> {
         let linecols = self.ts_linecols_before(r.start.0..r.end.0);
         self.body.overwrite_piece(r.clone(), piece.into())?;
         let charge = if self.body.treesit.is_empty() { 0 } else { charge };

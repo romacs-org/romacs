@@ -166,18 +166,6 @@ impl BytePiece {
 }
 
 impl Piece {
-    /// Owned raw bytes for a buffer whose mode only a run-time value tells:
-    /// its octets, or their raw-byte characters when MULTIBYTE.
-    #[must_use]
-    pub fn from_raw(bytes: Vec<u8>, multibyte: bool) -> Self {
-        let octets = BytePiece::from_raw(bytes);
-        if multibyte {
-            octets.into_raw_text().into()
-        } else {
-            octets.into()
-        }
-    }
-
     /// CHUNKS of a text whose mode is MULTIBYTE.
     pub(crate) fn from_chunks(chunks: Vec<Chunk>, multibyte: bool) -> Self {
         let body = PieceBody::from_chunks(chunks);

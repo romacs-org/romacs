@@ -181,7 +181,10 @@ impl TextBody {
         piece: Piece,
         write: impl FnOnce(&mut StoreBuf, Range<usize>, Piece) -> Result<T>,
     ) -> Result<(usize, T)> {
-        self.store.text().check_piece(&piece).map_err(|e| edit_error(&e))?;
+        self.store
+            .text()
+            .check_piece(&piece)
+            .map_err(|e| edit_error(&e))?;
         self.sync_syntax_properties();
         let start = self.store.text().char_of_byte(bytes.start);
         let end = self.store.text().char_of_byte(bytes.end);
@@ -279,7 +282,8 @@ impl TextBody {
     /// length, keeping text properties, point and markers.
     pub(super) fn overwrite(&mut self, r: Range<ByteOffset>, replacement: &[u8]) -> Result<()> {
         self.validate_range(&r)?;
-        let piece = TextPiece::internal(replacement).map_err(|unheld| self.unheld(r.start, &unheld))?;
+        let piece =
+            TextPiece::internal(replacement).map_err(|unheld| self.unheld(r.start, &unheld))?;
         self.overwrite_piece(r, piece.into())
     }
     /// Overwrite the characters of R with a prebuilt piece of the same byte
