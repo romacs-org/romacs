@@ -1560,13 +1560,10 @@ is supplied, or Transient Mark mode is enabled and the mark is active."
   (cond ((and arg (not (consp arg))) (forward-line 1))
 	((and (eq (current-buffer) (window-buffer))
               (> (point) (window-end nil t)))
-	 ;; If the end of the buffer is not already on the screen,
-	 ;; then scroll specially to put it near, but not at, the bottom.
 	 (overlay-recenter (point))
-	 ;; FIXME: Arguably if `scroll-conservatively' is set, then
-         ;; we should pass -1 to `recenter'.
-	 (recenter (if (and scroll-minibuffer-conservatively
-	                    (window-minibuffer-p))
+	 (recenter (if (or (> scroll-conservatively 100)
+	                   (and scroll-minibuffer-conservatively
+	                        (window-minibuffer-p)))
 	               -1 -3)))))
 
 (defcustom delete-active-region t

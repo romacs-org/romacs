@@ -33,6 +33,19 @@ impl BadgeLine {
     pub(super) fn center_from_baseline(&self) -> f32 {
         self.top.midpoint(self.bottom)
     }
+
+    fn into_glyphs(self, origin: [f32; 2], scale: f32) -> Vec<OverlayGlyph> {
+        let baseline = origin[1] / scale;
+        self.glyphs
+            .into_iter()
+            .map(|(handle, x, color)| OverlayGlyph {
+                entry: handle.entry,
+                x: (origin[0] + x) / scale,
+                baseline,
+                color,
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -66,6 +79,22 @@ struct Preview<'a> {
 }
 
 impl Preview<'_> {
+    fn glyphs(
+        &self,
+        extent: RunExtent,
+        scale: f32,
+        first: AnyAtlasEntry,
+        rest: &[AnyAtlasEntry],
+    ) -> Vec<OverlayGlyph> {
+        // Center the actual ink above the underline, including marks and descenders.
+        let center = extent.top.midpoint(extent.bottom) / scale;
+        let baseline = (self.bounds.y + (self.bounds.height - 2.0) * 0.5 - center).round();
+        std::iter::once(first)
+            .chain(rest.iter().copied())
+            .map(|entry| OverlayGlyph { entry, x: self.origin, baseline, color: [1.0; 4] })
+            .collect()
+    }
+
     fn marks(&self, vertices: &mut Vec<RectVertex>, cursor: Option<(usize, usize)>) {
         let Some((a, b)) = cursor else { return };
         let row = self.bounds;
@@ -85,15 +114,15 @@ impl Preview<'_> {
 struct OverlayGlyph {
     entry: AnyAtlasEntry,
     x: f32,
-    y: f32,
+    baseline: f32,
     color: [f32; 4],
 }
 
 impl OverlayGlyph {
-    fn vertices(&self, ascent: f32, scale: f32) -> [GlyphVertex; 6] {
+    fn vertices(&self, scale: f32) -> [GlyphVertex; 6] {
         let (metrics, content, uv) = (self.entry.metrics(), self.entry.rect(), self.entry.uv());
         let left = self.x + metrics.bearing_x / scale;
-        let top = self.y + ascent - metrics.bearing_y / scale;
+        let top = self.baseline - metrics.bearing_y / scale;
         let right = left + px::of(content.width()) / scale;
         let bottom = top + px::of(content.height()) / scale;
         GlyphVertex::quad(
@@ -183,17 +212,7 @@ impl WgpuRenderer {
         screen: [f32; 2],
     ) {
         let scale = self.scale_factor;
-        let y = origin[1] / scale - atlas.default_font_ascent();
-        let glyphs: Vec<_> = line
-            .glyphs
-            .into_iter()
-            .map(|(handle, x, color)| OverlayGlyph {
-                entry: handle.entry,
-                x: (origin[0] + x) / scale,
-                y,
-                color,
-            })
-            .collect();
+        let glyphs = line.into_glyphs(origin, scale);
         let draw = self.parameters(screen.map(|edge| edge / scale));
         self.render_overlay_glyphs(view, &glyphs, atlas, &draw);
     }
@@ -206,10 +225,9 @@ impl WgpuRenderer {
         atlas: &WgpuGlyphAtlas,
         draw: &super::draw::DrawParameters,
     ) {
-        let ascent = atlas.default_font_ascent();
         let vertices: Vec<_> = glyphs
             .iter()
-            .map(|glyph| glyph.vertices(ascent, self.scale_factor))
+            .map(|glyph| glyph.vertices(self.scale_factor))
             .collect();
         let Some(buffer) = self
             .arenas
@@ -285,13 +303,7 @@ impl WgpuRenderer {
         let origin = x + padding;
         let preview = Preview { bounds, origin, map };
         self.preedit_background(view, &preview, cursor, &draw);
-        // Preview fonts can differ from the buffer's row font. Center the
-        // actual ink above the underline, including marks and descenders.
-        let center = extent.top.midpoint(extent.bottom) / scale;
-        let baseline = cursor_y + (cursor_height - 2.0) * 0.5 - center;
-        let y = baseline.round() - atlas.default_font_ascent();
-        let glyphs: Vec<_> = std::iter::once(handle.entry).chain(tiles.rest.iter().copied())
-            .map(|entry| OverlayGlyph { entry, x: origin, y, color: [1.0; 4] }).collect();
+        let glyphs = preview.glyphs(extent, scale, handle.entry, &tiles.rest);
         self.render_overlay_glyphs(view, &glyphs, atlas, &draw);
         cursor.map(|(at, _)| origin + map.caret(at))
     }
@@ -346,5 +358,47 @@ impl WgpuRenderer {
             pass.draw(0..crate::vertex::draw_count(&vertices), 0..1);
         }
         self.submit_commands([encoder.finish()]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::glyph_atlas::types::{AtlasContentRect, AtlasEntry, GlyphMetrics, PageId, UvRect};
+    use std::num::NonZeroU32;
+
+    fn glyph() -> GlyphAtlasHandle {
+        let side = NonZeroU32::new(15).unwrap();
+        let rect = AtlasContentRect::new(0, 0, side, side);
+        let uv = UvRect::from_content_rect(rect, 64);
+        let metrics = GlyphMetrics { bearing_x: -3.75, bearing_y: 9.375, advance_width: 12.0 };
+        let entry = AtlasEntry::new(PageId::new(NonZeroU32::MIN), 0, rect, uv, metrics);
+        GlyphAtlasHandle { entry: AnyAtlasEntry::Alpha(entry), advance_width: metrics.advance_width }
+    }
+
+    #[test]
+    fn badge_preserves_the_fractional_device_baseline() {
+        let line = BadgeLine {
+            glyphs: vec![(glyph(), 3.75, [1.0; 4])],
+            width: 15.75,
+            top: -9.375,
+            bottom: 5.625,
+        };
+        let glyphs = line.into_glyphs([9.0, 18.75], 1.5);
+        let quad = glyphs[0].vertices(1.5);
+        assert_eq!((quad[0].position, quad[2].position), ([6.0, 6.25], [16.0, 16.25]));
+    }
+
+    #[test]
+    fn preedit_rounds_the_logical_baseline_before_applying_bearings() {
+        let preview = Preview {
+            bounds: romacs_display_protocol::Rect::new(3.5, 6.25, 16.6, 16.0),
+            origin: 8.5,
+            map: &romacs_font::preedit::Preedit::default(),
+        };
+        let handle = glyph();
+        let glyphs = preview.glyphs(RunExtent::of(handle), 1.25, handle.entry, &[]);
+        let quad = glyphs[0].vertices(1.25);
+        assert_eq!((quad[0].position, quad[2].position), ([5.5, 7.5], [17.5, 19.5]));
     }
 }

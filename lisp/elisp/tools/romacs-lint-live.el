@@ -16,6 +16,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'subr-x)
 (require 'flymake)
 (require 'romacs-call)
 (require 'romacs-help-index)
@@ -139,20 +140,6 @@ more of it than this."
 
 ;;;; Where it is now
 
-(defun romacs-lint-live--common-suffix (old new limit)
-  "How many characters, at most LIMIT, OLD and NEW both end with."
-  ;; A single insertion or deletion leaves the entire remainder equal.
-  (let ((low 0) (high limit) (size limit)
-        (a (length old)) (b (length new)))
-    (while (< low high)
-      (let ((result (compare-strings old (- a size) (- a low)
-                                     new (- b size) (- b low))))
-        (if (eq t result)
-            (setq low size)
-          (setq high (- size (abs result)))))
-      (setq size (/ (+ low high 1) 2)))
-    low))
-
 (defun romacs-lint-live--mover (old new)
   "A function from a range (BEG END) of the text OLD to that in NEW.
 It gives nil for one that the change from OLD to NEW touches or meets."
@@ -160,7 +147,7 @@ It gives nil for one that the change from OLD to NEW touches or meets."
     (if (eq compared t)
         #'list
       (let* ((prefix (1- (abs compared)))
-             (suffix (romacs-lint-live--common-suffix
+             (suffix (string-common-suffix-length
                       old new (- (min (length old) (length new)) prefix)))
              (after (- (length old) suffix))
              (moved (- (length new) (length old))))

@@ -1,7 +1,7 @@
 //! A session's `journal.jsonl`, as its supervisor writes it: one record a
 //! line, the harness's own line under `out`.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::hash::BuildHasher;
 use std::io::{self, BufRead, BufReader, Read};
@@ -21,13 +21,10 @@ fn open(path: &Path) -> io::Result<BufReader<File>> {
     Ok(BufReader::with_capacity(CHUNK, File::open(path)?))
 }
 
-/// What ends a turn in a harness's own line, as `is_turn_end` in
-/// romacs-mcp's `host_ring.rs` says: an ACP `session/prompt` answer (agy),
-/// Codex's `turn/completed` or its exec's `turn.completed`/`turn.failed`,
-/// Claude's `result`.  A quote in a JSON string is escaped, so none of
-/// these matches inside text.
-const TURN_ENDS: [&[u8]; 5] = [
-    b"\"id\":\"session/prompt:",
+/// Codex and Claude turn ends from `host_ring/classify.rs`. ACP prompt
+/// replies also need the steering state from `host_ring.rs`. Quotes inside
+/// JSON strings are escaped, so these markers cannot match message text.
+const TURN_ENDS: [&[u8]; 4] = [
     b"\"method\":\"turn/completed\"",
     b"\"type\":\"result\"",
     b"\"type\":\"turn.completed\"",
@@ -44,17 +41,92 @@ fn of_subagent(line: &[u8]) -> bool {
         })
 }
 
-/// Whether LINE, a journal line, ends a turn: a turn end, or an error
-/// answering Codex's `turn/start` (its success answers at the start).
-fn ends_turn(line: &[u8]) -> bool {
-    line.starts_with(b"{\"out\":")
-        && (TURN_ENDS.iter().any(|end| memmem::find(line, end).is_some())
-            || (memmem::find(line, b"\"id\":\"turn/start:").is_some()
+enum TurnRecord {
+    Prompt(String),
+    Reply(String),
+    Boundary,
+    End,
+}
+
+#[derive(Deserialize)]
+struct Prompt {
+    id: String,
+    method: Option<String>,
+}
+
+/// Inspect only direct fields of a candidate payload, skipping prompt bodies.
+fn prompt(payload: &[u8]) -> Option<Prompt> {
+    let rpc = Prompt::deserialize(&mut serde_json::Deserializer::from_slice(payload)).ok()?;
+    rpc.id.starts_with("session/prompt:").then_some(rpc)
+}
+
+fn turn_record(line: &[u8]) -> Option<TurnRecord> {
+    if let Some(out) = line.strip_prefix(br#"{"out":"#) {
+        if memmem::find(out, br#""id":"session/prompt:"#).is_some()
+            && let Some(Prompt { id, method: None }) = prompt(out)
+        {
+            return Some(TurnRecord::Reply(id));
+        }
+        let ends = TURN_ENDS.iter().any(|end| memmem::find(out, end).is_some())
+            || (memmem::find(out, br#""id":"turn/start:"#).is_some()
                 && serde_json::from_slice::<serde_json::Value>(line).is_ok_and(|record| {
                     let out = &record["out"];
                     out["id"].as_str().is_some_and(|id| id.starts_with("turn/start:")) && out["error"].is_object()
-                })))
-        && !of_subagent(line)
+                }));
+        return (ends && !of_subagent(line)).then_some(TurnRecord::End);
+    }
+    if let Some(input) = line.strip_prefix(br#"{"in":"#) {
+        memmem::find(input, br#""method":"session/prompt""#)?;
+        let rpc = prompt(input)?;
+        return (rpc.method.as_deref() == Some("session/prompt")).then_some(TurnRecord::Prompt(rpc.id));
+    }
+    if line.starts_with(br#"{"exit":"#) { return Some(TurnRecord::Boundary); }
+    if line.starts_with(br#"{"note":"#)
+        && (memmem::find(line, br#""type":"run""#).is_some() || memmem::find(line, br#""type":"renew""#).is_some())
+        && serde_json::from_slice::<serde_json::Value>(line)
+            .is_ok_and(|record| matches!(record["note"]["type"].as_str(), Some("run" | "renew")))
+    {
+        return Some(TurnRecord::Boundary);
+    }
+    None
+}
+
+#[derive(Default)]
+struct Prompts {
+    active: Option<String>,
+    replaced: VecDeque<String>,
+}
+
+impl Prompts {
+    /// A trimmed journal can lack the request. Only suppress a reply whose
+    /// replacement we saw, even when the replacing prompt has already ended.
+    fn ends_turn(&mut self, record: TurnRecord) -> bool {
+        match record {
+            TurnRecord::Prompt(id) => {
+                if let Some(old) = self.active.replace(id)
+                    && self.active.as_ref() != Some(&old)
+                {
+                    self.replaced.retain(|s| s != &old);
+                    self.replaced.push_front(old);
+                    self.replaced.truncate(16);
+                }
+                false
+            }
+            TurnRecord::Reply(id) => {
+                if let Some(index) = self.replaced.iter().position(|s| s == &id) {
+                    self.replaced.remove(index);
+                    return false;
+                }
+                if self.active.as_ref() == Some(&id) { self.active = None; }
+                true
+            }
+            TurnRecord::Boundary => {
+                *self = Self::default();
+                false
+            }
+            TurnRecord::End => true,
+        }
+    }
 }
 
 /// The seq of LINE, a record of a harness's line: the host writes it after
@@ -67,8 +139,8 @@ fn seq(line: &[u8]) -> Option<u64> {
 }
 
 /// The turns the journal at PATH saw end up to its record of seq UPTO,
-/// counted without parsing a line but those that end a Codex turn. Seqs
-/// rise through a journal, so the first turn end past UPTO ends the count.
+/// scanning bytes before decoding any candidate fields. Seqs rise through
+/// a journal, so the first candidate past UPTO ends the count.
 /// A line with no seq is no record, which no session folds, and a last line
 /// with no newline is still being written: neither is counted.
 ///
@@ -78,14 +150,15 @@ fn seq(line: &[u8]) -> Option<u64> {
 pub fn count_turns(path: &Path, upto: u64, stop: Stop<'_>) -> io::Result<u64> {
     let mut reader = open(path)?;
     let mut line = Vec::new();
+    let mut prompts = Prompts::default();
     let mut turns = 0u64;
     loop {
         if stop() { return Err(io::ErrorKind::Interrupted.into()); }
         if reader.by_ref().take(CHUNK as u64).read_until(b'\n', &mut line)? == 0 { return Ok(turns); }
         if line.last() != Some(&b'\n') { continue; }
-        if ends_turn(&line) && let Some(seq) = seq(&line) {
+        if let Some(record) = turn_record(&line) && let Some(seq) = seq(&line) {
             if seq > upto { return Ok(turns); }
-            turns += 1;
+            turns += u64::from(prompts.ends_turn(record));
         }
         line.clear();
     }
@@ -200,6 +273,8 @@ fn scan_inputs<E, S: BuildHasher>(
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::{CHUNK, HashSet, Read, Transcript, count_turns, inputs, open, scan_inputs};
 
     fn wanted(ids: &[&str]) -> HashSet<String> {
@@ -326,6 +401,51 @@ mod tests {
         assert_eq!(counted, [0, 1, 5, 8, 9, 9]);
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_replaced_prompt_loses_its_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let a = r#""in":{"id":"session/prompt:1","method":"session/prompt"}"#;
+        let b = r#""in":{"id":"session/prompt:2","method":"session/prompt"}"#;
+        let cancel = r#""out":{"id":"session/prompt:1","result":{"stopReason":"cancelled"}}"#;
+        let done = r#""out":{"id":"session/prompt:2","result":{"stopReason":"end_turn"}}"#;
+        let counts = |records: [&str; 4]| {
+            let mut lines = String::new();
+            for (record, seq) in records.iter().zip(1..) {
+                writeln!(lines, "{{{record},\"seq\":{seq}}}").unwrap();
+            }
+            std::fs::write(&path, lines).unwrap();
+            [2, 3, 4].map(|upto| count_turns(&path, upto, &|| false).unwrap())
+        };
+        assert_eq!(counts([a, b, cancel, done]), [0, 0, 1]);
+        assert_eq!(counts([a, b, done, cancel]), [0, 1, 1]);
+        assert_eq!(counts([a, cancel, b, done]), [1, 1, 2]);
+        assert_eq!(counts([a, b, cancel, cancel]), [0, 0, 1]);
+        // A's request is in a different store or outside the retained history.
+        assert_eq!(counts([b, cancel, done, a]), [1, 2, 2]);
+        for boundary in [r#""exit":0"#, r#""note":{"type":"run"}"#, r#""note":{"type":"renew"}"#] {
+            assert_eq!(counts([a, b, boundary, cancel]), [0, 0, 1]);
+            assert_eq!(counts([a, boundary, b, cancel]), [0, 0, 1]);
+        }
+    }
+
+    #[test]
+    fn only_the_last_sixteen_unanswered_steers_are_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let mut lines = String::new();
+        for n in 1..=18 {
+            writeln!(lines, r#"{{"in":{{"id":"session/prompt:{n}","method":"session/prompt"}},"seq":{n}}}"#).unwrap();
+        }
+        lines.push_str(concat!(
+            "{\"out\":{\"id\":\"session/prompt:1\",\"error\":{}},\"seq\":19}\n",
+            "{\"out\":{\"id\":\"session/prompt:2\",\"error\":{}},\"seq\":20}\n",
+            "{\"out\":{\"id\":\"session/prompt:18\",\"error\":{}},\"seq\":21}\n"
+        ));
+        std::fs::write(&path, lines).unwrap();
+        assert_eq!([19, 20, 21].map(|upto| count_turns(&path, upto, &|| false).unwrap()), [1, 1, 2]);
     }
 
     #[test]

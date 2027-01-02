@@ -265,6 +265,113 @@ turns, and its journal's file; a state root of its own."
            (romacs-agent-tools--count-turns (romacs-agent-id loaded))
            (should (= (romacs-agent-turns loaded) 4))))))))
 
+(defun romacs-agent-events-tests--agy (seq &rest events)
+  "Journal lines from SEQ.  Positive IDs prompt, negative IDs answer."
+  (mapconcat
+   (lambda (event)
+     (prog1
+         (pcase event
+           ('exit (romacs-agent-events-tests--line seq "exit" 0))
+           ((pred stringp) (romacs-agent-events-tests--line seq "note" (romacs-mcp--object "type" event)))
+           (_ (let ((id (format "session/prompt:%d" (abs event))))
+                (if (> event 0)
+                    (romacs-agent-events-tests--line
+                     seq "in" (romacs-mcp--object "id" id "method" "session/prompt" "romacsRequest" event))
+                  (romacs-agent-events-tests--line
+                   seq "out" (romacs-mcp--object "id" id "result"
+                                                 (romacs-mcp--object "stopReason" (if (= event -1) "cancelled" "end_turn"))))))))
+       (cl-incf seq)))
+   events ""))
+
+(ert-deftest romacs-agent-events-imported-steers-count-only-replies-still-due ()
+  (skip-unless (and (fboundp 'sqlite-available-p) (sqlite-available-p)))
+  (let ((romacs-agent-store--db nil))
+    (romacs-agent-events-tests--with-session
+     0
+     (lambda (session journal)
+       (write-region (concat (romacs-agent-events-tests--agy 2 1 2 -1 -2 1 2 -2 -1 1 -1)
+                             (romacs-agent-events-tests--agy 12 1 2 "run" -1 1 'exit 2 -1 1 2 "renew" -1)
+                             (apply #'romacs-agent-events-tests--agy 24 (number-sequence 1 18))
+                             (romacs-agent-events-tests--agy 42 -1 -2 -18))
+                     nil journal t 'silent)
+       (should (romacs-agent-test-import session))
+       (should (equal (mapcar (lambda (end) (romacs-agent-events-turns session end))
+                              '(5 6 9 10 12 16 20 24 43 44 nil))
+                      '(0 1 2 2 3 4 5 6 7 7 8)))))))
+
+(ert-deftest romacs-agent-events-agy-tool-input-is-not-a-prompt-reply ()
+  (skip-unless (and (fboundp 'sqlite-available-p) (sqlite-available-p)))
+  (let ((romacs-agent-store--db nil))
+    (romacs-agent-events-tests--with-session
+     0
+     (lambda (session journal)
+       (let* ((input (romacs-mcp--object "id" "session/prompt:1"))
+              (update (romacs-mcp--object "sessionUpdate" "tool_call" "rawInput" input))
+              (out (romacs-mcp--object "method" "session/update" "params" (romacs-mcp--object "update" update))))
+         (write-region (concat (romacs-agent-events-tests--agy 2 1 2)
+                               (romacs-agent-events-tests--line 4 "out" out)
+                               (romacs-agent-events-tests--agy 5 -1 -2))
+                       nil journal t 'silent))
+       (should (romacs-agent-test-import session))
+       (should (equal (mapcar (lambda (end) (romacs-agent-events-turns session end)) '(5 6 7))
+                      '(0 0 1)))))))
+
+(defun romacs-agent-events-tests--overlap (prefix overlap)
+  "Import PREFIX and OVERLAP, then resume with OVERLAP and one new turn.
+Return the prefix, combined and journal counts."
+  (let ((romacs-agent-store--db nil))
+    (romacs-agent-events-tests--with-session
+     0
+     (lambda (session journal)
+       (let* ((start (+ 2 (length prefix)))
+              (shared (apply #'romacs-agent-events-tests--agy start overlap))
+              (next (+ start (length overlap))))
+         (write-region (concat (apply #'romacs-agent-events-tests--agy 2 prefix) shared) nil journal t 'silent)
+         (should (romacs-agent-test-import session))
+         (write-region (concat shared (romacs-agent-events-tests--agy next 3 -3)) nil journal nil 'silent)
+         (clrhash romacs-agent--sessions)
+         (let ((loaded (romacs-agent--load (romacs-agent-dir session))))
+           (should (equal (romacs-agent-events-seam loaded) (cons start 0)))
+           (should (= (romacs-agent-tools--turns-kept loaded (1- start))
+                      (romacs-agent-events-turns loaded start)))
+           (should (gethash loaded romacs-agent--turns-partial))
+           (romacs-agent-tools--count-turns (romacs-agent-id loaded))
+           (should-not (gethash loaded romacs-agent--turns-partial))
+           (list (romacs-agent-events-turns loaded start) (romacs-agent-turns loaded)
+                 (romacs--journal-turn-count journal (1+ next)))))))))
+
+(ert-deftest romacs-agent-events-agy-replacement-before-the-journal ()
+  (skip-unless (and (fboundp 'sqlite-available-p) (sqlite-available-p)))
+  (require 'romacs-agent-tools)
+  ;; Prefix alone, combined, journal alone.  The shared answer needs the missing prompt.
+  (should (equal (list (romacs-agent-events-tests--overlap '(1 2 -2) '(-1))
+                       (romacs-agent-events-tests--overlap '(1 2) '(-1 -2))
+                       (romacs-agent-events-tests--overlap '(1) '(2 -2 -1))
+                       (romacs-agent-events-tests--overlap '(1) '(-1))
+                       (romacs-agent-events-tests--overlap '(1 2) '("run" -1 -2)))
+                 '((1 2 2) (0 2 3) (0 2 3) (0 2 2) (0 3 3))))
+  ;; When both prompts are retained, the journal already owns the exclusion.
+  (pcase-let ((`(,before ,combined ,native) (romacs-agent-events-tests--overlap nil '(1 2 -1 -2))))
+    (should (equal (list before combined) (list 0 native)))))
+
+(ert-deftest romacs-agent-events-partial-recount-across-an-agy-steer ()
+  (skip-unless (and (fboundp 'sqlite-available-p) (sqlite-available-p)))
+  (require 'romacs-agent-tools)
+  (let ((romacs-agent-store--db nil))
+    (romacs-agent-events-tests--with-session
+     0
+     (lambda (session journal)
+       (write-region (romacs-agent-events-tests--agy 2 1 2 -1 -2 3 -3) nil journal t 'silent)
+       (should (romacs-agent-test-import session))
+       ;; Only the answer to 3 overlaps.  Its prompt stays in SQLite.
+       (write-region (romacs-agent-events-tests--agy 7 -3 4 5 -5) nil journal nil 'silent)
+       (clrhash romacs-agent--sessions)
+       (let ((loaded (romacs-agent--load (romacs-agent-dir session))))
+         (should (gethash loaded romacs-agent--turns-partial))
+         (romacs-agent-tools--count-turns (romacs-agent-id loaded))
+         (should-not (gethash loaded romacs-agent--turns-partial))
+         (should (= (romacs-agent-turns loaded) 3)))))))
+
 ;; An old chat resumed, its journal begun anew or kept by its import:
 ;; its last turns and the place after a record are found in its journal
 ;; past SQLite's, and only before it in SQLite.

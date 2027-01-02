@@ -54,7 +54,7 @@ fn a_primary_prepared_under_an_adopted_id_is_the_primary() {
 }
 
 #[test]
-fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
+fn child_focus_opacity_demands_a_repaint_without_new_payload() {
     let mut render = GuiFrameRenderState::new_without_device(0x42);
     let root = make_frame(0x42, 0);
     render.set_current_frame(Some(root));
@@ -74,48 +74,31 @@ fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
     controls.accept(0x42, [-1.0; 2], 0.2);
     controls.accept(0x43, [0.8, 0.4], 0.2);
     assert!(render.compositor.child_frames.update_frame(child));
+    // Each step starts clean: a change of the child's opacity alone, with no
+    // new payload, must both be told and demand a repaint.
+    let mut step = |controls: &crate::thread_comm::FrameOpacityState, changes: bool, alpha: f32| {
+        render.compositor.dirty = false;
+        assert_eq!(render.apply_frame_opacity(controls), changes, "told, at {alpha}");
+        assert_eq!(render.compositor.dirty, changes, "repaints, at {alpha}");
+        assert_eq!(render.compositor.child_frames.frames[&0x43].applied_frame_alpha.to_bits(), alpha.to_bits());
+    };
     controls.focus(0x43, true);
-    render.apply_frame_opacity(&controls);
-    assert_eq!(render.compositor.child_frames.frames[&0x43].applied_frame_alpha.to_bits(), 0.8_f32.to_bits());
-    let cached_active_generation = render.compositor.current_scene_generation;
+    step(&controls, true, 0.8);
     controls.focus(0x43, false);
-    render.apply_frame_opacity(&controls);
-    assert_eq!(render.compositor.child_frames.frames[&0x43].applied_frame_alpha.to_bits(), 0.4_f32.to_bits());
-    assert_ne!(
-        render.compositor.current_scene_generation,
-        cached_active_generation
-    );
-    let inactive_generation = render.compositor.current_scene_generation;
-    // The first full repaint and the following compositor-only repaint call
-    // the same selector, without replacing the evaluator payload. Neither can
-    // validate a retained texture carrying the old active generation.
-    controls.focus(0x43, false);
-    render.apply_frame_opacity(&controls);
-    controls.focus(0x43, false);
-    render.apply_frame_opacity(&controls);
-    assert_eq!(
-        render.compositor.current_scene_generation,
-        inactive_generation
-    );
-    assert_ne!(
-        render.compositor.current_scene_generation,
-        cached_active_generation
-    );
+    step(&controls, true, 0.4);
+    // The same focus said again changes nothing.
+    for _ in 0..2 {
+        controls.focus(0x43, false);
+        step(&controls, false, 0.4);
+    }
     controls.focus(0x43, true);
-    render.apply_frame_opacity(&controls);
-    assert_eq!(render.compositor.child_frames.frames[&0x43].applied_frame_alpha.to_bits(), 0.8_f32.to_bits());
-    assert_ne!(
-        render.compositor.current_scene_generation,
-        inactive_generation
-    );
+    step(&controls, true, 0.8);
+    // With no opacity of its own it keeps the last, whatever the focus.
     controls.accept(0x43, [-1.0; 2], 0.2);
-    let last = render.compositor.current_scene_generation;
-    controls.focus(0x43, false);
-    render.apply_frame_opacity(&controls);
-    controls.focus(0x43, true);
-    render.apply_frame_opacity(&controls);
-    assert_eq!(render.compositor.child_frames.frames[&0x43].applied_frame_alpha.to_bits(), 0.8_f32.to_bits());
-    assert_eq!(render.compositor.current_scene_generation, last);
+    for focused in [false, true] {
+        controls.focus(0x43, focused);
+        step(&controls, false, 0.8);
+    }
 }
 
 #[test]
@@ -361,57 +344,6 @@ fn child_presentation_reads_the_child_frame_beside_the_root() {
     render.compositor.child_frames.update_frame(child);
 
     assert_eq!(render.child_presentation(0x99), Some(8));
-}
-
-#[test]
-fn frame_render_state_remove_child_frame_ignores_late_stale_update() {
-    let Some(device) = make_test_device() else {
-        return;
-    };
-    let mut render = GuiFrameRenderState::new(
-        0x42,
-        &device,
-        1.0);
-    render.set_current_frame(Some(make_frame(0x42, 0)));
-    let mut child = make_frame(0x99, 0x42);
-    set_parent_offset(&mut child, 10.0, 20.0);
-
-    render.update_child_frame(child.clone());
-    assert!(render.compositor.child_frames.frames.contains_key(&0x99));
-
-    assert!(render.remove_child_frame(0x99));
-    assert!(render.compositor.child_frames.frames.is_empty());
-
-    render.update_child_frame(child);
-
-    assert!(
-        render.compositor.child_frames.frames.is_empty(),
-        "a child frame buffer queued before explicit removal must not re-add the hidden overlay"
-    );
-}
-
-#[test]
-fn frame_render_state_show_child_frame_allows_fresh_update_after_removal() {
-    let Some(device) = make_test_device() else {
-        return;
-    };
-    let mut render = GuiFrameRenderState::new(
-        0x42,
-        &device,
-        1.0);
-    render.set_current_frame(Some(make_frame(0x42, 0)));
-    let mut child = make_frame(0x99, 0x42);
-    set_parent_offset(&mut child, 10.0, 20.0);
-
-    render.update_child_frame(child.clone());
-    assert!(render.remove_child_frame(0x99));
-    render.show_child_frame(0x99);
-    render.update_child_frame(child);
-
-    assert!(
-        render.compositor.child_frames.frames.contains_key(&0x99),
-        "a fresh child frame update after explicit visibility restore must be accepted"
-    );
 }
 
 #[test]

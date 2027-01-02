@@ -385,7 +385,8 @@ a layer shown anew (`romacs-layer-show-functions'), is an input's or pill's."
 (add-hook 'romacs-layer-show-functions #'romacs-input--announce)
 
 (defun romacs-input--show-top (window)
-  "Keep WINDOW showing `point-min' when the whole draft fits."
+  "Start WINDOW at `point-min'.
+A draft that fits stays there; redisplay scrolls a longer one to point."
   (with-current-buffer (window-buffer window)
     (unless (= (window-start window) (point-min))
       (set-window-start window (point-min) t))

@@ -123,7 +123,8 @@ fn image_metadata_of(cx: &mut Leaf<'_>, parsed: &Spec, entry: &ImageEntry) -> Va
     let count = metadata.frame_count().map(|n| Value::integer(n).unwrap());
     let delay = metadata.frame_delay().and_then(romacs_display_protocol::ImageFrameDelay::seconds).map(|s| cx.float(s));
     let mut extension = Value::NIL;
-    for (code, data) in entry.extension.iter().rev() {
+    let blocks = entry.extension.as_ref().and_then(|slot| slot.get());
+    for (code, data) in blocks.into_iter().flatten().rev() {
         let data = cx.make_string(data.clone(), false);
         extension = cx.cons(data, extension);
         extension = cx.cons(Value::integer(*code).unwrap(), extension);
@@ -155,8 +156,8 @@ fn image_flush(cx, spec: Value; optional frame: Value) {
 
 defsubr! { name = "clear-image-cache", gnu = "image.c:2467", effect = Global,
 fn clear_image_cache(cx; optional filter: Value, animation_cache: Value) {
-    // The animation decoder caches are the display host's own; until
-    // multi-frame images are shown it keeps none for an image.
+    // Decoder entries follow their owning textures. An animation-only
+    // request leaves the VM image cache intact.
     if animation_cache != Value::NIL { return Ok(Value::NIL) }
     if filter == Value::NIL || cx.kind(filter) == Kind::Frame {
         let frame = cx.image_env(filter)?.frame;
