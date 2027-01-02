@@ -370,17 +370,17 @@ fn first_used_after_passes() {
 /// until another is. Native: nothing of it runs Lisp.
 fn due() {
     let mut vm = Vm::new();
-    eval(&mut vm, "(progn (setq romacs-live-image-idle-delay 0) (romacs--set-idle t) t)");
+    eval(&mut vm, "(progn (setq romacs-live-image-idle-delay 0) (romacs--timer-stop-idle) (romacs--timer-start-idle) t)");
     assert_eq!(vm.live_image_due(), None, "not restored from a world");
-    eval(&mut vm, "(progn (setq isolate-world '(\"store\" . \"key\")) (romacs--set-idle t) t)");
+    eval(&mut vm, "(progn (setq isolate-world '(\"store\" . \"key\")) (romacs--timer-stop-idle) (romacs--timer-start-idle) t)");
     assert_eq!(vm.live_image_due(), Some(Duration::ZERO), "the first is due");
     ask(&mut vm);
     pass(&mut vm, Duration::from_millis(1));
-    eval(&mut vm, "(romacs--set-idle t)");
+    eval(&mut vm, "(progn (romacs--timer-stop-idle) (romacs--timer-start-idle))");
     assert_eq!(vm.live_image_due(), None, "an image written is not due again");
-    eval(&mut vm, "(progn (provide 'live-image-test-feature) (romacs--set-idle t) t)");
+    eval(&mut vm, "(progn (provide 'live-image-test-feature) (romacs--timer-stop-idle) (romacs--timer-start-idle) t)");
     assert_eq!(vm.live_image_due(), Some(Duration::ZERO), "a feature loaded makes the next due");
-    eval(&mut vm, "(progn (setq romacs-live-image-idle-delay 30) (romacs--set-idle t) t)");
+    eval(&mut vm, "(progn (setq romacs-live-image-idle-delay 30) (romacs--timer-stop-idle) (romacs--timer-start-idle) t)");
     assert!(vm.live_image_due().is_some_and(|left| left > Duration::from_secs(20)), "due once the delay has passed");
 }
 
@@ -393,7 +393,7 @@ fn crowded() {
     let mut vm = Vm::new();
     vm.eval_source("(setq gc-cons-threshold 1000000000 romacs-live-image-idle-delay 0 isolate-world '(\"store\" . \"key\") live-many nil)").unwrap();
     let hold = |vm: &mut Vm, n: usize| eval(vm, &format!("(progn (dotimes (_ {n}) (setq live-many (cons (freeze (list 1)) live-many))) (length (romacs--frozen-regions)))"));
-    let due = |vm: &mut Vm| { eval(vm, "(progn (provide (make-symbol \"new\")) (romacs--set-idle t) t)"); vm.live_image_due() };
+    let due = |vm: &mut Vm| { eval(vm, "(progn (provide (make-symbol \"new\")) (romacs--timer-stop-idle) (romacs--timer-start-idle) t)"); vm.live_image_due() };
     assert_eq!(hold(&mut vm, MOST), MOST.to_string());
     ask(&mut vm);
     let fitted = pass(&mut vm, Duration::from_millis(1)).1.generation;

@@ -1,10 +1,10 @@
 //! Lisp timers and process output in the GUI's command loop, as GNU
 //! keyboard.c `read_char` runs them: once the loop has no key to dispatch it
 //! starts idling, handles the process output that is ready
-//! (`romacs--process-idle`) and runs ripe timers (`romacs--timer-check-idle`,
-//! the same `romacs--timer-check` the Lisp waits use), then blocks until the
-//! next timer is due, a key arrives or a process is ready; a key press for a
-//! command ends idleness (`timer_stop_idle`).
+//! (`romacs--process-idle`) and runs ripe timers (`romacs--idle-round`, over
+//! the lists `romacs--timer-check` reads in the Lisp waits), then blocks
+//! until the next timer is due, a key arrives or a process is ready; a key
+//! press for a command ends idleness (`timer_stop_idle`).
 use romacs_display_runtime::thread_comm::InputEvent;
 use romacs_vm::Vm;
 use std::time::Duration;

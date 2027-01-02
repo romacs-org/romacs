@@ -282,8 +282,8 @@ pub(super) struct Pass {
 }
 
 /// The GUI's idle pass, `read_char`'s checks before it blocks for a key with
-/// no time limit: the dispatches, then the idle form of the timer pass
-/// (`romacs--timer-check-idle`), then with `AUTO_SAVE` the idle auto-save,
+/// no time limit: the dispatches, then the timer pass that starts idleness
+/// (`TimerPass::IdleRound`), then with `AUTO_SAVE` the idle auto-save,
 /// then, on a pass where none of those ran and no message waits to be
 /// shown, whether to collect.
 pub(super) fn pass<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, auto_save: bool) -> Done<Pass> {
