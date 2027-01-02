@@ -480,11 +480,9 @@ another machine's, only in the settled view."
 
 (defun romacs-agent-board--draw-soon ()
   "Draw this board for what threads did: paced, but at once from a new source."
-  (let* ((buffer (current-buffer))
-         (draw (lambda () (with-current-buffer buffer (romacs-list-keep-selection #'romacs-agent-board--redraw)))))
-    (if (eq romacs-agent-board-source romacs-agent-board--drawn-source)
-        (romacs-agent-board--draw-paced draw)
-      (funcall draw))))
+  (if (eq romacs-agent-board-source romacs-agent-board--drawn-source)
+      (romacs-agent-board--draw-paced)
+    (romacs-agent-board--update)))
 
 (defvar-local romacs-agent-board--drawn-look nil "Snapshot of `romacs-agent-board--look' at the last draw.")
 

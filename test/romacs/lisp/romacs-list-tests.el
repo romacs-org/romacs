@@ -670,6 +670,7 @@ while the update waited: M-w copies nothing, not what stands there now."
   (pcase-dolist (`(,what ,text ,before ,after . ,rows)
                  `((changed "this" ignore ignore (a . "one") (b . "keep that title") (c . "last"))
                    (gone "this" ignore ignore (a . "one") (c . "last"))
+                   (twin "this" ignore ignore (a . "one") (c . "keep this title"))
                    (two-rows "one\n\nkeep" ignore ignore (a . "one") (b . "keep this title") (c . "last"))
                    (left "this" ignore romacs-list-next (a . "one") (b . "keep this title") (c . "last"))
                    (grown "this" forward-word ignore (a . "one") (b . "keep this title") (c . "last"))))
@@ -680,6 +681,18 @@ while the update waited: M-w copies nothing, not what stands there now."
           (romacs-list-keep-selection (lambda () (funcall before) (funcall draw rows) (funcall after) (setq at (point))))
           (should (= (point) at)))
         (should-not (region-active-p))
+        (should-not (romacs-test-copied))))))
+
+(ert-deftest romacs-list-update-ends-a-selection-in-another-window ()
+  "The list window has its own point when another buffer is selected."
+  (let ((rows '((a . "one") (b . "keep this title"))) (other (current-buffer)))
+    (romacs-list-tests--with-texts rows
+      (let ((window (split-window)))
+        (set-window-buffer window other)
+        (romacs-test-select "this")
+        (with-selected-window window
+          (with-current-buffer list
+            (romacs-list-keep-selection (lambda () (funcall draw rows)))))
         (should-not (romacs-test-copied))))))
 
 (ert-deftest romacs-list-update-keeps-a-selection-just-begun-in-its-row ()

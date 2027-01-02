@@ -880,4 +880,24 @@ too.  It yanks nothing then."
                   (should-not (mark t))))))))
     (evil-mode -1)))
 
+(ert-deftest romacs-evil-views-list-redraw-command-stays-on-its-row ()
+  "Leaving visual state during a redraw command must not move to the previous row."
+  (require 'evil)
+  (unwind-protect
+      (save-window-excursion
+        (evil-mode 1)
+        (with-temp-buffer
+          (switch-to-buffer (current-buffer))
+          (romacs-list-mode)
+          (setq-local romacs-list-line-function (lambda (row _) (plist-get row :text)))
+          (romacs-list-render (current-buffer) '((:id a :text "one") (:id b :text "keep this title")) 40)
+          (evil-normal-state)
+          (let ((rows '((:id a :text "one and more") (:id b :text "keep this title"))))
+            (evil-local-set-key 'visual "R" (lambda () (interactive) (romacs-list-render (current-buffer) rows 40)))
+            (search-forward "keep ")
+            (execute-kbd-macro "veR"))
+          (should (eq evil-state 'normal))
+          (should (eq (plist-get (romacs-list-row) :id) 'b))))
+    (evil-mode -1)))
+
 ;;; romacs-evil-views-tests.el ends here
