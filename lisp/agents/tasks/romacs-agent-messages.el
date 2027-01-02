@@ -53,15 +53,16 @@
   "Release LOG, give ROWS or FAILURE to CALLBACK and drain new arrivals."
   (setf (romacs-agent-messages--busy log) nil)
   (when failure (setf (romacs-agent-messages--gap log) failure))
-  (when callback (funcall callback rows failure))
-  (when romacs-agent-messages--worker
-    (setq romacs-agent-messages--expiry
-          (run-at-time 60 nil #'isolate-retire romacs-agent-messages--worker)))
-  (if-let* ((waiter (assq log romacs-agent-messages--waiters)))
-      (progn
-        (setq romacs-agent-messages--waiters (delq waiter romacs-agent-messages--waiters))
-        (romacs-agent-messages--flush log (nth 1 waiter) (nth 2 waiter)))
-    (romacs-agent-messages--schedule log)))
+  (unwind-protect
+      (when callback (funcall callback rows failure))
+    (when romacs-agent-messages--worker
+      (setq romacs-agent-messages--expiry
+            (run-at-time 60 nil #'isolate-retire romacs-agent-messages--worker)))
+    (if-let* ((waiter (assq log romacs-agent-messages--waiters)))
+        (progn
+          (setq romacs-agent-messages--waiters (delq waiter romacs-agent-messages--waiters))
+          (romacs-agent-messages--flush log (nth 1 waiter) (nth 2 waiter)))
+      (romacs-agent-messages--schedule log))))
 
 (defun romacs-agent-messages--submit (log query callback)
   "Flush LOG with QUERY for CALLBACK, or queue a waiter while LOG is busy."

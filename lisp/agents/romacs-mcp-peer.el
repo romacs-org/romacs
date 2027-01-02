@@ -292,9 +292,12 @@ when the request retires."
 
 (defun romacs-mcp--signal-deferred (err)
   "Signal ERR from a deferred callback, as `user-error' unless already an error."
-  (if (and (consp err) (symbolp (car err)))
-      (signal (car err) (cdr err))
-    (user-error "%s" err)))
+  (cond ((and (consp err) (symbolp (car err))
+              (memq 'error (get (car err) 'error-conditions)))
+         (signal (car err) (cdr err)))
+        ((eq (car-safe err) 'quit)
+         (user-error "%s" (error-message-string err)))
+        (t (user-error "%s" err))))
 
 (defun romacs-mcp-defer-callback (timeout start &optional cleanup check)
   "Defer an MCP reply until START calls RESOLVE or REJECT.
@@ -325,7 +328,7 @@ If CHECK is non-nil, call it on each poll before delivering."
              ((eq state 'err) (romacs-mcp--signal-deferred value))
              ((and deadline (>= (float-time) deadline))
               (setq state 'timeout) (funcall finish) (user-error "Timed out"))))
-     deadline finish)))
+     (if state 0 deadline) finish)))
 
 (defun romacs-mcp-defer-process (timeout start &optional cleanup)
   "Defer an MCP reply for a subprocess started by START.
