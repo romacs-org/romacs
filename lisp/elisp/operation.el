@@ -17,6 +17,7 @@
 ;; limit.  Return :count or :items when the caller can omit limit.
 ;; :wait ASK or (ASK STOP) uses bare function names.  ASK takes the initial
 ;; result until :state is no longer running.  STOP withdraws that request.
+;; Return :progress t with :state running for another slice in 5 ms. Idle waits back off to 50 ms.
 ;; The tool binds `inhibit-interaction' during the call, ASK and STOP.
 ;; For agent-only work, record the result in the callback and act in ASK.
 ;; If a person's command shares the callback, carry the guard in its request
@@ -65,17 +66,24 @@ one action the newer claim is called, the older if that is withdrawn.")
     (operation--check function subject args)
     (unless (equal (mapcar #'car args) (remq '&optional arglist))
       (error "%s: operation arguments %S must match %S" function args arglist))
-    (unless (or (symbolp wait) (and (proper-list-p wait) (= (length wait) 2)
-                                   (not (memq (car wait) '(quote function)))
-                                   (symbolp (car wait)) (symbolp (cadr wait))))
-      (error "%s: expected :wait ASK or (ASK STOP) with unquoted names" function))
+    (when (and (plist-get spec :reads) (plist-get spec :runs))
+      (error "%s: an operation cannot be both :reads and :runs" function))
+    (when (plist-member spec :wait)
+      (unless (and (or (symbolp wait) (and (eql (proper-list-p wait) 2)
+                                           (not (memq (car wait) '(quote function)))))
+                   (seq-every-p (lambda (fn) (and (symbolp fn) fn (not (eq fn t)) (not (keywordp fn))))
+                                (if (consp wait) wait (list wait))))
+        (error "%s: expected :wait ASK or (ASK STOP) with unquoted names" function)))
     (let ((tail spec))
       (while tail
         (unless (and (cdr tail) (memq (car tail) '(:name :reads :runs :wait)))
           (error "%s: invalid operation option %S" function tail))
+        (when (plist-member (cddr tail) (car tail))
+          (error "%s: repeated operation option %s" function (car tail)))
         (setq tail (cddr tail))))
     (setq name (if (plist-get spec :name) (format "%s" (plist-get spec :name))
                  (substring name (1+ (or (string-match "-" name) -1)))))
+    (unless (string-match-p "[^[:space:]]" name) (error "%s: blank operation :name" function))
     `(operation-declare ',function '(,subject ,name :function ,function :args ,args :required ,required ,@spec))))
 
 (unless (assq 'operation defun-declarations-alist)

@@ -41,7 +41,7 @@ Return a request for `library-search-page'."
   (let* ((parsed (library-query (or query "")))
          (unknown (mapcar (lambda (span) (substring (plist-get parsed :text) (car span) (cdr span)))
                           (plist-get parsed :unknown))))
-    (list :state 'running :source (library-rows parsed) :limit (or limit 10)
+    (list :state 'running :progress t :source (library-rows parsed) :limit (or limit 10)
           :anchor (if cursor (cons 'after cursor) 'first) :unknown (vconcat unknown) :hits nil)))
 
 (defun library-search-page (request)

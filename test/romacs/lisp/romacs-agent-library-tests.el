@@ -13,6 +13,10 @@
 (require 'romacs-agent-tools)
 (require 'romacs-agent-rows)
 
+;; Exercise registration before chat loads even if another suite loaded chat first.
+(let ((features (remq 'romacs-agent-rows features)))
+  (load "romacs-agent-operations" nil t))
+
 (defun romacs-agent-library-tests--request (&rest pairs)
   "Invoke the registered tool with argument PAIRS, including schema validation."
   (let* ((tool (alist-get "library" (romacs-mcp--available-tools) nil nil #'equal))
@@ -157,6 +161,9 @@
                               "action" "tag" "id" "/missing.pdf" "add" ["old"]) :type 'user-error)))
       (should (string-search "Use add" (error-message-string err))))
     (should-error (romacs-agent-library-tests--answer "action" "add" "path" "  " "title" "Blank") :type 'user-error)
+    (should-error (romacs-agent-library-tests--answer
+                   "action" "add" "path" "New" "title" "New" "tags" ["old" " "]) :type 'user-error)
+    (should-not (library-item "New"))
     (let* ((book (romacs-agent-library-tests--answer
                   "action" "add" "path" "Gray Atlas" "title" "Title"
                   "type" "book" "tags" ["old"] "author" "Smith" "year" 2014))
@@ -175,9 +182,16 @@
       (should (equal id (gethash "id" read)))
       (should (equal ["focus"] (gethash "tags" read))))))
 
+(ert-deftest romacs-agent-library-a-running-search-says-it-advances ()
+  (romacs-agent-library-tests--catalog
+    (dotimes (i 9) (library-add (format "item%d" i) "Twin"))
+    (should (plist-get (library-search-page (library-search nil 9)) :progress))))
+
 (ert-deftest romacs-agent-library-search-resumes-after-sparse-slice ()
   "No early EOF on an empty slice, and no skipped hit on the next page."
   (romacs-agent-library-tests--catalog
+    (dolist (limit '(0 51))
+      (should-error (romacs-agent-library-tests--request "action" "search" "limit" limit) :type 'user-error))
     (library-add "first" "Absent")
     (let* ((id (library-add "a" "Found" :type 'book :place '((page . 7))))
            (_ (library-add "b" "Found" :type 'book))
@@ -189,6 +203,8 @@
       (should (equal "a" (gethash "path" item)))
       (should (equal id (gethash "id" item)))
       (should (equal "p. 7" (gethash "place" item)))
+      (let ((entry (romacs-agent-library-tests--answer "action" "get" "id" id)))
+        (should (string-search (concat "library:" id "::page=7") (gethash "link" entry))))
       (should (string-search (concat "[[library:" id) (gethash "link" item)))
       (should (equal "b" (gethash "path" (aref (gethash "items" next) 0))))
       (should-not (gethash "next" next)))))
@@ -196,7 +212,16 @@
 (ert-deftest romacs-agent-library-wire-cut ()
   "Resume after the last delivered item when the whole query fit one page."
   (romacs-agent-library-tests--catalog
-    (dotimes (i 20) (library-add (format "item%02d" i) "Twin" :type 'paper))
+    ;; A synchronous reader can omit both the initial limit and :count.
+    (let ((operations (copy-sequence operations)) (romacs-mcp--output-limit 10500))
+      (eval '(defun shelf-list (&optional limit)
+               "List titles."
+               (declare (operation library (limit integer) :reads t))
+               (list :items (make-vector (or limit 20) (make-string 600 ?x)))) t)
+      (let ((page (romacs-agent-library-tests--answer "action" "list")))
+        (should (< 0 (length (gethash "items" page)) 20))))
+    (let ((title (make-string 600 ?x)))
+      (dotimes (i 20) (library-add (format "item%02d" i) title :type 'paper)))
     (let* ((romacs-mcp--output-limit 10500)
            (one (romacs-agent-library-tests--answer "action" "search" "limit" 20))
            (n (gethash "count" one)))
@@ -215,7 +240,8 @@
           (setq told nil)
           (library-open id nil (lambda (&rest result) (setq told result)))
           (should-not (car told))
-          (should (equal (error-message-string agent) (cadr told)))))
+          (should (string-prefix-p (cadr told) (error-message-string agent)))
+          (should (string-search "open(id, fields?)" (error-message-string agent)))))
       (should-not library--item)
       (should-not (plist-get (library-item id) :opened))
       ;; The same file is a valid target when the saved place names it.
@@ -305,12 +331,15 @@
           (should (eq pending cancelled)))
         (let ((request (romacs-agent-library-tests--request "action" "open" "id" id)))
           (funcall pending nil "Probe failed")
-          (should (string-search "Probe failed"
-                                 (error-message-string (should-error (funcall (cadr request)) :type 'user-error)))))))))
+          (let ((message (error-message-string (should-error (funcall (cadr request)) :type 'user-error))))
+            (should (string-search "Probe failed" message))
+            (should (= 2 (length (split-string message (regexp-quote "open(id, fields?)")))))))))))
 
 (ert-deftest romacs-agent-library-rows-hide-cursor ()
   "Chat shows the search terms and result titles without the resume key."
-  (let* ((input (romacs-mcp--object "action" "search" "query" "type:book"
+  (let* ((romacs-agent-rows (make-hash-table :test #'equal))
+         (_ (load "romacs-agent-rows" nil t))
+         (input (romacs-mcp--object "action" "search" "query" "type:book"
                                    "cursor" ["file" "key" "file"]))
          (output (json-serialize (romacs-mcp--object
                                   "items" (vector (romacs-mcp--object "title" "Anatomy"))
@@ -321,6 +350,8 @@
     (should (string-search "1" (plist-get texts :ended)))
     (should (string-search "Anatomy" body))
     (puthash "query" "" input)
+    (puthash "id" "Atlas" input)
+    (should (string-search "Atlas" (plist-get (romacs-agent-rows-texts "library" input output) :row)))
     (should-not (string-search "·  ·" (romacs-agent-operations--row "library" input output)))
     (should-not (string-search "file" (concat (plist-get texts :row)
                                              (plist-get texts :ended) body)))))
