@@ -3,6 +3,7 @@
 pub mod addresses;
 pub mod authors;
 pub mod bitset;
+pub(crate) mod disjoint_set;
 pub mod eval;
 pub mod fast_index;
 pub mod files;

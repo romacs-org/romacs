@@ -3,6 +3,7 @@
 //! it alone knows which rows show.  Each body's one-line snippet needs its
 //! file read, so snippets come after the rows (`read_snippets`).
 
+use crate::db::disjoint_set::DisjointSet;
 use crate::db::files::{PATHS, par_map, paths, read_first};
 use crate::db::name::message_id;
 use crate::mime::msgid::plausible;
@@ -91,41 +92,6 @@ pub fn layout(msgs: &[TreeMessage]) -> Vec<Placed> {
         stack.extend(children[i].iter().rev().map(|&c| (c, depth + 1)));
     }
     out
-}
-
-struct DisjointSet {
-    nodes: Vec<(usize, u8)>,
-}
-
-impl DisjointSet {
-    fn new(len: usize) -> Self {
-        Self { nodes: (0..len).map(|i| (i, 0)).collect() }
-    }
-
-    fn find(&mut self, mut x: usize) -> usize {
-        while self.nodes[x].0 != x {
-            let grand = self.nodes[self.nodes[x].0].0;
-            self.nodes[x].0 = grand;
-            x = grand;
-        }
-        x
-    }
-
-    fn union(&mut self, a: usize, b: usize) -> bool {
-        let (ra, rb) = (self.find(a), self.find(b));
-        if ra == rb {
-            return false;
-        }
-        match self.nodes[ra].1.cmp(&self.nodes[rb].1) {
-            std::cmp::Ordering::Less => self.nodes[ra].0 = rb,
-            std::cmp::Ordering::Greater => self.nodes[rb].0 = ra,
-            std::cmp::Ordering::Equal => {
-                self.nodes[rb].0 = ra;
-                self.nodes[ra].1 += 1;
-            }
-        }
-        true
-    }
 }
 
 fn resolve_parents(msgs: &[TreeMessage]) -> Vec<Option<usize>> {

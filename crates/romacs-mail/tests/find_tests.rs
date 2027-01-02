@@ -10,6 +10,7 @@ use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::name::message_id;
 use romacs_mail::db::schema::{open_reader, open_writer};
 use romacs_mail::db::search::{execute_count, execute_search, read_thread_page};
+use crate::names_tests::sqlite_steps;
 use crate::support::apply_tags;
 use romacs_mail::db::thread_text;
 use romacs_mail::model::MailConfig;
@@ -240,6 +241,38 @@ fn why_a_thread_matched() {
     let fi = fi.read().unwrap();
     assert_eq!(thread_matches(&fi, &conn, &parse_query("threading").unwrap(), NOW, &[q1, a1]).unwrap(), [q1, a1]);
     assert_eq!(thread_matches(&fi, &conn, &parse_query("from:bob and seq").unwrap(), NOW, &[q1, a1]).unwrap(), [a1]);
+}
+
+#[test]
+fn a_hit_is_in_the_newest_mail_that_matches() {
+    let (_dir, conn) = fixture();
+    let fi = RwLock::new(FastIndex::load(&conn).unwrap());
+    let threads = ["q1@example.org", "l1@example.org"].map(|id| thread_of(&conn, id));
+    let hits = thread_hits(&fi, &conn, &parse_query("from:ann macros").unwrap(), NOW, &threads).unwrap();
+    assert_eq!(hits.iter().map(|hit| (hit.thread, hit.message)).collect::<Vec<_>>(), [(threads[0], id_of(&conn, "q1@example.org"))]);
+    assert_eq!(hits[0].author, "Ann Example <ann@example.org>");
+}
+
+/// The newest mail matches, so how many came before it costs nothing.
+#[test]
+fn a_hit_in_the_newest_mail_reads_no_other() {
+    let steps = |replies: usize| {
+        let mail = |n: usize| {
+            let parent = (n > 0).then_some("m0@example.org");
+            message("Ann <ann@example.org>", "devel@example.org", &format!("m{n}@example.org"), parent, "Mon, 01 Dec 2025 10:00:00 +0000", "Long", "pizza\n")
+        };
+        let (_dir, conn) = indexed((0..=replies).map(mail));
+        let fi = RwLock::new(FastIndex::load(&conn).unwrap());
+        let thread = thread_of(&conn, "m0@example.org");
+        let newest: i64 = conn.query_row("SELECT MAX(id) FROM messages WHERE thread_id = ?1", [thread], |r| r.get(0)).unwrap();
+        sqlite_steps(&conn, || {
+            let hits = thread_hits(&fi, &conn, &parse_query("pizza").unwrap(), NOW, &[thread]).unwrap();
+            assert_eq!(hits.iter().map(|hit| hit.message).collect::<Vec<_>>(), [newest]);
+        })
+    };
+    let (short, long) = (steps(50), steps(400));
+    println!("SQLite steps: {short} in a thread of 51 mails, {long} in one of 401");
+    assert!(long < short + 100, "{short} steps in a thread of 51 mails, {long} in one of 401");
 }
 
 #[test]

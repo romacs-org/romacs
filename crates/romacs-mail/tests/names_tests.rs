@@ -6,11 +6,13 @@ use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::name::name;
 use romacs_mail::db::schema::open_writer;
 use romacs_mail::db::search::execute_search;
-use romacs_mail::db::threads::rebuild_all_threads_in;
+use romacs_mail::db::threads::{rebuild_all_threads_in, resolve_incremental_thread};
 use romacs_mail::model::MailConfig;
 use romacs_mail::spam::{SpamClass, retrain_messages};
 use rusqlite::Connection;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tempfile::TempDir;
 
 /// When every mail here was sent.
@@ -77,6 +79,24 @@ impl Mail {
         )
     }
 
+    /// The files of the mails that stand for all that link to `missing`.
+    fn waiting_for(&self, missing: &str) -> Vec<PathBuf> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT MIN(f.path) FROM message_refs r JOIN files f ON f.message_id = r.message_id WHERE r.ref_mid = ?1 GROUP BY r.message_id")
+            .expect("sql");
+        stmt.query_map([missing], |r| r.get::<_, String>(0)).expect("rows").map(|path| path.expect("row").into()).collect()
+    }
+
+    /// Mails are grouped, and others missing, as if all were threaded anew.
+    fn assert_as_rebuilt(&self, when: &str) {
+        let is = self.threads();
+        let tx = self.conn.unchecked_transaction().expect("begin");
+        rebuild_all_threads_in(&tx).expect("rebuild");
+        assert_eq!(is, self.threads(), "{when}");
+        tx.rollback().expect("rollback");
+    }
+
     /// How many spam mails had `word`.
     fn spam(&self, word: &str) -> i64 {
         self.conn.query_row("SELECT COALESCE(SUM(spam), 0) FROM spam_tokens WHERE token LIKE '%' || ?1", [word], |r| r.get(0)).expect("sum")
@@ -114,6 +134,138 @@ fn the_replies_to_a_mail_that_went_still_ask_for_it() {
         assert_eq!(is.0, mail.threads().0, "{parent} {child}");
         assert_eq!(is.0[1].1, is.0[2].1, "late with second: {is:?}");
     }
+}
+
+/// How many steps `SQLite` takes for `work`: they grow with the rows it visits.
+pub fn sqlite_steps(conn: &Connection, work: impl FnOnce()) -> u64 {
+    let steps = Arc::new(AtomicU64::new(0));
+    let taken = Arc::clone(&steps);
+    let count = move || {
+        taken.fetch_add(1, Ordering::Relaxed);
+        false
+    };
+    conn.progress_handler(1, Some(count)).expect("count");
+    work();
+    conn.progress_handler(0, None::<fn() -> bool>).expect("stop");
+    steps.load(Ordering::Relaxed)
+}
+
+const TO_GONE: &str = "In-Reply-To: <gone@x>\r\nReferences: <gone@x>\r\n";
+
+/// An index with a mail, to which `replies` to one it lacks came later.
+fn replies_to_a_missing_mail(replies: usize) -> Mail {
+    let mut mail = Mail::new();
+    mail.put("A/0", "seed@x", "ann", "", "text");
+    mail.index();
+    for n in 1..=replies {
+        mail.put(&format!("B/{n}"), &format!("reply{n}@x"), "bob", TO_GONE, "text");
+    }
+    mail.index();
+    mail
+}
+
+/// Another reply to the missing mail is put with the others.
+fn assert_late_reply_joins(mail: &mut Mail, when: &str) {
+    mail.put("E/1", "late@x", "dan", TO_GONE, "text");
+    mail.index();
+    mail.assert_as_rebuilt(when);
+}
+
+#[test]
+fn one_reply_stands_for_all_to_a_missing_mail() {
+    let mut mail = replies_to_a_missing_mail(12);
+    assert_eq!(mail.waiting_for("gone@x").len(), 1);
+    mail.assert_as_rebuilt("came");
+    assert_late_reply_joins(&mut mail, "late");
+    assert_eq!(mail.waiting_for("gone@x").len(), 1);
+}
+
+#[test]
+fn another_reply_stands_in_for_one_that_went_or_changed() {
+    let mut mail = replies_to_a_missing_mail(4);
+    std::fs::remove_file(&mail.waiting_for("gone@x")[0]).expect("remove");
+    mail.index();
+    assert_eq!(mail.waiting_for("gone@x").len(), 1);
+    mail.assert_as_rebuilt("went");
+    assert_late_reply_joins(&mut mail, "late, one went");
+
+    // Each has a copy that links to another mail, read once its file goes.
+    let mut mail = replies_to_a_missing_mail(4);
+    for n in 1..=4 {
+        mail.put(&format!("C/{n}"), &format!("reply{n}@x"), "bob", "In-Reply-To: <other@x>\r\n", "text and more");
+    }
+    mail.index();
+    let first = mail.waiting_for("gone@x").remove(0);
+    std::fs::remove_file(&first).expect("remove");
+    mail.index();
+    assert_eq!(mail.waiting_for("other@x").len(), 1);
+    assert_eq!(mail.waiting_for("gone@x").len(), 1);
+    assert_ne!(mail.waiting_for("gone@x")[0], first);
+    mail.assert_as_rebuilt("changed");
+    assert_late_reply_joins(&mut mail, "late, one changed");
+}
+
+#[test]
+fn a_missing_mail_that_comes_late_is_with_its_replies() {
+    let mut mail = replies_to_a_missing_mail(4);
+    mail.put("D/1", "gone@x", "ann", "", "text");
+    mail.index();
+    assert!(mail.waiting_for("gone@x").is_empty());
+    mail.assert_as_rebuilt("came");
+    mail.remove("D/1");
+    mail.index();
+    assert_eq!(mail.waiting_for("gone@x").len(), 1);
+    assert_late_reply_joins(&mut mail, "went again");
+}
+
+/// Builds from before kept a row for each reply, here also in two threads.
+#[test]
+fn an_index_with_a_row_for_each_reply_gets_no_more() {
+    let mut mail = replies_to_a_missing_mail(4);
+    mail.conn
+        .execute_batch("INSERT OR IGNORE INTO message_refs SELECT 'gone@x', id FROM messages WHERE id > 1; UPDATE messages SET thread_id = 4 WHERE id > 3")
+        .expect("as before");
+    assert_late_reply_joins(&mut mail, "late");
+    assert_eq!(mail.waiting_for("gone@x").len(), 4);
+    mail.put("D/1", "gone@x", "ann", "", "text");
+    mail.index();
+    assert!(mail.waiting_for("gone@x").is_empty());
+    mail.assert_as_rebuilt("came");
+}
+
+/// A build from before that dropped a mail kept no row for its replies, so the
+/// next one was put in a thread of its own.
+#[test]
+fn a_reply_joins_every_thread_that_lacks_the_same_mail() {
+    let mut mail = replies_to_a_missing_mail(3);
+    mail.conn.execute("DELETE FROM message_refs", []).expect("as before");
+    mail.put("D/1", "apart@x", "cid", TO_GONE, "text");
+    mail.index();
+    mail.remove("B/1");
+    mail.index();
+    assert_eq!(mail.waiting_for("gone@x").len(), 2);
+    assert_late_reply_joins(&mut mail, "late");
+}
+
+#[test]
+fn each_reply_to_a_missing_mail_costs_the_same() {
+    let steps = |replies: i64| {
+        let mail = Mail::new();
+        for id in 1..=replies {
+            let named = name(&format!("reply{id}@x"), "bob@example.org", DATE);
+            let sql = "INSERT INTO messages (id, message_id, name, thread_id, date, from_addr, from_name, to_addr, cc_addr, subject, size)
+                       VALUES (?1, ?2, ?2, ?1, 0, '', '', '', '', '', 0)";
+            mail.conn.execute(sql, rusqlite::params![id, named]).expect("insert");
+        }
+        sqlite_steps(&mail.conn, || {
+            for id in 1..=replies {
+                resolve_incremental_thread(&mail.conn, id, &format!("reply{id}@x"), &["gone@x".to_owned()], &[]).expect("thread");
+            }
+        })
+    };
+    let (some, twice) = (steps(200), steps(400));
+    println!("SQLite steps: {some} for 200 replies, {twice} for 400");
+    assert!(twice * 2 < some * 5, "{some} steps for 200 replies, {twice} for 400");
 }
 
 /// Two mails with one Message-ID: the filter learns from the one that is spam.

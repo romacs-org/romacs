@@ -1,48 +1,10 @@
 //! Thread union-find construction and maintained `threads` / `thread_tags` rollups.
 
+use crate::db::disjoint_set::DisjointSet;
 use crate::db::name;
 use crate::model::{EXCLUDED_TAGS, MailError};
 use rusqlite::{Connection, params, params_from_iter};
 use rustc_hash::{FxHashMap, FxHashSet};
-
-/// Union-Find over integer node indices for linking messages into threads.
-struct DisjointSet {
-    parent: Vec<usize>,
-}
-
-impl DisjointSet {
-    fn new(len: usize) -> Self {
-        Self {
-            parent: (0..len).collect(),
-        }
-    }
-
-    fn push(&mut self) -> usize {
-        let id = self.parent.len();
-        self.parent.push(id);
-        id
-    }
-
-    fn find(&mut self, mut x: usize) -> usize {
-        while self.parent[x] != x {
-            self.parent[x] = self.parent[self.parent[x]];
-            x = self.parent[x];
-        }
-        x
-    }
-
-    fn union(&mut self, a: usize, b: usize) {
-        let ra = self.find(a);
-        let rb = self.find(b);
-        if ra != rb {
-            if ra < rb {
-                self.parent[rb] = ra;
-            } else {
-                self.parent[ra] = rb;
-            }
-        }
-    }
-}
 
 /// Recompute `messages.thread_id` for all messages via union-find over
 /// `message_id`, `in_reply_to`, and `references_ids`, then rebuild `threads` and `thread_tags`,
@@ -432,9 +394,6 @@ pub fn resolve_incremental_thread(
          JOIN messages m ON m.id = r.message_id
          WHERE r.ref_mid = ?1 AND m.id != ?2",
     )?;
-    let mut ins_ref = tx.prepare_cached(
-        "INSERT OR IGNORE INTO message_refs (ref_mid, message_id) VALUES (?1, ?2)",
-    )?;
     for target in in_reply_to.iter().chain(references.iter()) {
         if target.is_empty() {
             continue;
@@ -442,11 +401,14 @@ pub fn resolve_incremental_thread(
         if let Some((_, thread)) = name::mails_with_id(tx, target)?.first() {
             linked_threads.push(*thread);
         } else {
-            let siblings = by_ref.query_map(params![target, msg_db_id], |r| r.get::<_, i64>(0))?;
-            for tid in siblings {
-                linked_threads.push(tid?);
+            // One row stands for all that link to it, as in `link_references`.
+            // An index from before can have more, also in several threads.
+            let siblings: Vec<i64> =
+                by_ref.query_map(params![target, msg_db_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            if siblings.is_empty() {
+                save_dangling_refs(tx, &[(target.clone(), msg_db_id)])?;
             }
-            ins_ref.execute(params![target, msg_db_id])?;
+            linked_threads.extend(siblings);
         }
     }
     let children = by_ref.query_map(params![message_id, msg_db_id], |r| r.get::<_, i64>(0))?;
