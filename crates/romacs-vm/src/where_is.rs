@@ -1,30 +1,27 @@
 //! The reverse keymap lookup: GNU's `Fwhere_is_internal`, `where_is_internal`,
 //! `shadow_lookup`, `preferred_sequence_p`, `Faccessible_keymaps` and
-//! `get_keyelt` in keymap.c, with its `where_is_cache`.
+//! `get_keyelt` in keymap.c.
 //!
-//! This file is the walk over the keymaps and the cache of what it finds;
-//! `query.rs` decides which of the sequences found run a definition.  The
+//! This file is the walk over the keymaps; `index.rs` keeps what it finds,
+//! in place of keymap.c's `where_is_cache`, and `query.rs` decides which of
+//! the sequences found run a definition.  The
 //! walk calls no Lisp, as GNU's cannot: an autoloaded keymap is not loaded
 //! and a menu item's `:filter` is not applied.  Lisp runs only where a found
 //! key sequence is looked up again, through `lookup-key`, which applies
 //! filters: the query then stops with the filter to run (`Stop::Filter`)
 //! and goes on from where it was with its result.
+mod index;
 mod query;
 pub(crate) use query::Query;
 
 use crate::map_keymap::{Advance, Cursor};
 use crate::prim::{Fault, Kind, Leaf};
+use crate::quit::Steps;
 use crate::{HashMap, HashSet, Value};
 use std::collections::VecDeque;
 
-/// The internal symbol whose value cell holds the cache, so the collector
-/// traces and forwards it like any symbol's value: [MAPS GENERATION TABLE],
-/// keymap.c's `where_is_cache_keymaps` and `where_is_cache`.  TABLE maps a
-/// binding, menus aside and indirection followed, to its key sequences
-/// while the same MAPS are searched and no keymap changed since GENERATION.
-const CACHE: &str = "#:vm2-where-is-cache";
 /// The internal symbol whose value counts the walks of keymaps for their
-/// bindings (`Vm::where_is_walks`), which the cache exists to save.
+/// bindings (`Vm::where_is_walks`), which the index exists to save.
 pub(crate) const WALKS: &str = "#:vm2-where-is-walks";
 const META: i64 = 1 << 27;
 /// `CHAR_MODIFIER_MASK` without `CHAR_META`.
@@ -57,22 +54,32 @@ fn equal(cx: &Leaf<'_>, a: Value, b: Value) -> Faulty<bool> {
     })
 }
 /// LIST's elements, to its first tail that is no cons.
-fn elements(cx: &Leaf<'_>, mut list: Value) -> Faulty<Vec<Value>> {
-    let mut items = Vec::new();
+fn elements(cx: &mut Leaf<'_>, mut list: Value) -> Faulty<Vec<Value>> {
+    let (mut items, mut chain, mut steps) = (Vec::new(), Chain::new(list), Steps::default());
     while let Some((item, rest)) = cx.pair(list) {
-        if items.len() > cx.list_limit() { return Err(Fault::Circular(list)); }
+        cx.map_step(&mut steps)?;
         items.push(item);
+        chain.advance(rest).map_err(|_| Fault::Circular(rest))?;
         list = rest;
     }
     Ok(items)
+}
+/// SEQUENCES onto FOUND, a step of STEPS for each.
+fn gather(cx: &mut Leaf<'_>, steps: &mut Steps, found: &mut Vec<Value>, sequences: impl IntoIterator<Item = Value>) -> Faulty<()> {
+    for sequence in sequences {
+        cx.map_step(steps)?;
+        found.push(sequence);
+    }
+    Ok(())
 }
 fn variable(cx: &mut Leaf<'_>, name: &str) -> Faulty<Value> {
     let symbol = cx.intern(name);
     Ok(cx.variable_value(symbol)?.unwrap_or(Value::NIL))
 }
 
-/// Brent's cycle detection over the wrappers `get_keyelt` takes off: GNU
-/// follows a circular one forever, here it signals.
+/// Brent's cycle detection over the wrappers `get_keyelt` takes off and the
+/// conses of a list: GNU follows a circular one forever, here it signals,
+/// within three times the steps that reach every cons once.
 pub(crate) struct Chain { mark: Value, taken: i64, limit: i64 }
 impl Chain {
     pub(crate) fn new(first: Value) -> Self {
@@ -110,27 +117,33 @@ pub(crate) enum Keyelt {
     /// continues from with CHAIN.
     Filter { filter: Value, object: Value, chain: Chain },
 }
-/// keymap.c `get_keyelt` from OBJECT: the definition under `(STRING . DEFN)`
-/// and `(menu-item NAME DEFN . PROPERTIES)` wrappers, stopping at a
-/// `:filter` when AUTOLOAD.
+/// What OBJECT wraps, when it is `(STRING . DEFN)` or `(menu-item NAME DEFN
+/// . PROPERTIES)`, and the list a menu item's `:filter` is in.
+fn unwrapped(cx: &Leaf<'_>, wrappers: Wrappers, object: Value) -> Option<(Value, Value)> {
+    let (head, tail) = cx.pair(object)?;
+    if Some(head) == wrappers.menu_item {
+        let (_, rest) = cx.pair(tail)?;
+        Some((cx.pair(rest).map_or(rest, |(definition, _)| definition), rest))
+    } else {
+        cx.is_string(head).then_some((tail, Value::NIL))
+    }
+}
+/// The `:filter` in PROPERTIES, read a cons at a time as `get_keyelt` does.
+fn menu_filter(cx: &Leaf<'_>, wrappers: Wrappers, mut properties: Value) -> Option<Value> {
+    for _ in 0..=cx.list_limit() {
+        let (key, next) = cx.pair(properties)?;
+        let (filter, _) = cx.pair(next)?;
+        if Some(key) == wrappers.filter { return Some(filter); }
+        properties = next;
+    }
+    None
+}
+/// keymap.c `get_keyelt` from OBJECT: the definition under its wrappers,
+/// stopping at a `:filter` when AUTOLOAD.
 pub(crate) fn keyelt_from(cx: &Leaf<'_>, wrappers: Wrappers, mut object: Value, autoload: bool, mut chain: Chain) -> Faulty<Keyelt> {
-    while let Some((head, tail)) = cx.pair(object) {
-        if Some(head) == wrappers.menu_item {
-            let Some((_, rest)) = cx.pair(tail) else { break };
-            object = cx.pair(rest).map_or(rest, |(definition, _)| definition);
-            if autoload {
-                let mut properties = rest;
-                for _ in 0..=cx.list_limit() {
-                    let Some(((key, next), (filter, _))) = cx.pair(properties).and_then(|p| Some((p, cx.pair(p.1)?))) else { break };
-                    if Some(key) == wrappers.filter { return Ok(Keyelt::Filter { filter, object, chain }); }
-                    properties = next;
-                }
-            }
-        } else if cx.is_string(head) {
-            object = tail;
-        } else {
-            break;
-        }
+    while let Some((inner, properties)) = unwrapped(cx, wrappers, object) {
+        object = inner;
+        if autoload && let Some(filter) = menu_filter(cx, wrappers, properties) { return Ok(Keyelt::Filter { filter, object, chain }); }
         chain.advance(object)?;
     }
     Ok(Keyelt::Is(object))
@@ -196,6 +209,56 @@ struct Rows<'a> {
     found: Vec<(Value, Value)>,
 }
 
+/// The keymap an ELEMENT of a keymap's list is or names. Every binding is
+/// asked, and most are conses with an event for a head.
+fn embedded(cx: &Leaf<'_>, element: Value) -> Option<Value> {
+    match element.tag() {
+        3 => cx.pair(element).is_some_and(|(head, _)| cx.map_is_head(head)).then_some(element),
+        0 | 1 => None,
+        _ => keymap_noload(cx, element).filter(|map| map.tag() == 3),
+    }
+}
+/// The keymaps MAP's list leads into without an event, onto MAPS: those
+/// embedded in it and the one it inherits from. Its head is an element too:
+/// the symbol `keymap` may itself name a keymap (`Cursor::outer`).
+fn inherited(cx: &mut Leaf<'_>, steps: &mut Steps, map: Value, maps: &mut Vec<Value>) -> Faulty<()> {
+    let Some((head, mut tail)) = cx.pair(map) else { return Ok(()) };
+    maps.extend(embedded(cx, head));
+    let mut chain = Chain::new(tail);
+    while let Some((element, rest)) = cx.pair(tail) {
+        if cx.map_is_head(element) { break; }
+        cx.map_step(steps)?;
+        chain.advance(rest).map_err(|_| circular())?;
+        maps.extend(embedded(cx, element));
+        tail = rest;
+    }
+    maps.extend(embedded(cx, tail));
+    Ok(())
+}
+fn circular() -> Fault {
+    Fault::Error("circular keymap".into())
+}
+/// Signal unless a walk of MAP ends: its list may not lead back into itself,
+/// as a prefix may. MET has the keymaps looked at, true while what one leads
+/// into is.
+fn check_ends(cx: &mut Leaf<'_>, steps: &mut Steps, met: &mut HashMap<u64, bool>, map: Value) -> Faulty<()> {
+    let (mut pending, mut next) = (vec![(map, false)], Vec::new());
+    while let Some((map, done)) = pending.pop() {
+        cx.map_step(steps)?;
+        if done { met.insert(map.0, false); continue; }
+        match met.get(&map.0) {
+            Some(true) => return Err(circular()),
+            Some(false) => continue,
+            None => {}
+        }
+        met.insert(map.0, true);
+        pending.push((map, true));
+        inherited(cx, steps, map, &mut next)?;
+        pending.extend(next.drain(..).map(|map| (map, false)));
+    }
+    Ok(())
+}
+
 /// `Faccessible_keymaps` from START, the keymap of a prefix of `PREFIX_LENGTH`
 /// events: breadth first, each keymap bound under a sequence no prefix of
 /// which reached it already.  A meta character's sequence is as long as
@@ -210,18 +273,22 @@ fn accessible_rows(cx: &mut Leaf<'_>, start: Option<Reached>, prefix_length: usi
     let mut reached_by: HashMap<u64, HashSet<Vec<u64>>> = start.iter().map(|first| (first.map.0, std::iter::once(bits(&first.keys)).collect())).collect();
     // Those still to walk, in order, and those walked.
     let mut queue: VecDeque<Reached> = start.into_iter().collect();
-    let mut reached = Vec::new();
+    let (mut reached, mut met, mut steps) = (Vec::new(), HashMap::default(), Steps::default());
     while let Some(Reached { keys, map }) = queue.pop_front() {
+        cx.map_step(&mut steps)?;
         let here = bits(&keys);
         // Not the last event of the prefix itself.
         let metized = keys.len() > prefix_length && keys.last() == Some(&meta_prefix);
+        // Asked before a fold, which takes the meta prefix, a menu's even.
         let wanted = match &rows {
             Some(rows) => !(rows.nomenus && mouse_prefix(cx, &keys)?),
             None => false,
         };
         // An autoloaded keymap cannot be walked without loading it.
+        if map.tag() == 3 { check_ends(cx, &mut steps, &mut met, map)?; }
         let mut bindings = (map.tag() == 3).then(|| Bindings::of(map));
         while let Some((event, binding)) = bindings.as_mut().map_or(Ok(None), |b| b.next(cx))? {
+            cx.map_step(&mut steps)?;
             let fold = metized && event.integer_value().is_some();
             if let Some(rows) = rows.as_deref_mut().filter(|_| wanted)
                 && let Some(selected) = (rows.select)(cx, binding)?
@@ -273,20 +340,21 @@ fn mouse_prefix(cx: &Leaf<'_>, events: &[Value]) -> Faulty<bool> {
 }
 
 /// `where_is_internal`'s walk: for each binding in the keymaps accessible
-/// from MAPS, in order, the key sequence of those SELECT gives a value,
-/// with that value.  NOMENUS skips the keymaps under a mouse or menu prefix.
+/// from MAPS, in order, those SELECT gives a value.  NOMENUS skips the
+/// keymaps under a mouse or menu prefix.
 fn bound(cx: &mut Leaf<'_>, maps: &[Value], nomenus: bool, mut select: impl FnMut(&Leaf<'_>, Value) -> Faulty<Option<Value>>) -> Faulty<Vec<(Value, Value)>> {
     let walks = cx.hidden_value_if_bound(WALKS).and_then(Value::integer_value).unwrap_or(0);
-    cx.set_hidden_value(WALKS, integer(walks + 1)?);
+    cx.set_hidden_value(WALKS, integer(walks + i64::try_from(maps.len()).unwrap_or(0))?);
     let mut rows = Rows { nomenus, select: &mut select, found: Vec::new() };
     for &map in maps {
+        cx.map_poll()?;
         let top = Reached { keys: Vec::new(), map: keymap_loaded(cx, map)? };
         accessible_rows(cx, Some(top), 0, Some(&mut rows))?;
     }
     Ok(rows.found)
 }
 
-/// A binding as the cache's `eql` table tells bindings apart: numbers by
+/// A binding as the index's `eql` table tells bindings apart: numbers by
 /// value, anything else by identity.
 #[derive(PartialEq, Eq, Hash)]
 enum Eql { Is(u64), Float(u64), Integer(num_bigint::BigInt) }
@@ -300,50 +368,32 @@ fn eql_key(cx: &Leaf<'_>, value: Value) -> Eql {
     }
 }
 
-/// The cache's table for MAPS, filled by one walk when MAPS or any keymap
-/// changed since the last.
-fn cached(cx: &mut Leaf<'_>, maps: &[Value]) -> Faulty<Value> {
-    let generation = integer(i64::try_from(cx.keymap_generation() & 0x0fff_ffff_ffff_ffff).unwrap_or(0))?;
-    if let Some(Ok(cache)) = cx.hidden_value_if_bound(CACHE).map(|cache| cx.vector_values(cache))
-        && let [of, at, table] = cache[..]
-        && at == generation
-        && cx.vector_values(of)? == maps
-    {
-        return Ok(table);
-    }
-    // Each binding's sequences, the bindings in the order first met.
-    let mut slots: HashMap<Eql, usize> = HashMap::default();
-    let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
-    let wrappers = Wrappers::new(cx);
-    for (binding, sequence) in bound(cx, maps, true, |cx, binding| keyelt(cx, wrappers, binding).map(Some))? {
-        let slot = *slots.entry(eql_key(cx, binding)).or_insert_with(|| { groups.push((binding, Vec::new())); groups.len() - 1 });
-        groups[slot].1.push(sequence);
-    }
-    let entries: Vec<(Value, Value)> = groups.into_iter().map(|(binding, sequences)| (binding, cx.vector_from(sequences))).collect();
-    let table = cx.eql_table(&entries);
-    let of = cx.vector(maps);
-    let cache = cx.vector(&[of, generation, table]);
-    cx.set_hidden_value(CACHE, cache);
-    Ok(table)
-}
-
 /// `where_is_internal`: the key sequences bound to DEFINITION in MAPS, before
-/// shadowing, as a Lisp vector.  The cache serves the lookups that ignore
-/// menus and follow indirection; any other walks the keymaps and, as in
-/// GNU, drops the cache.
+/// shadowing, as a Lisp vector.  NOMENUS leaves out those under a mouse or
+/// menu prefix.  They may be an index's own: Lisp gets copies (`query::given`).
+///
+/// A NOMENUS lookup takes the bindings `eql` to DEFINITION, as keymap.c's
+/// cache told them apart.  Any other takes DEFINITION itself, or for a cons
+/// one `equal` to it.  The index answers by `eql`: of these it has the
+/// symbols and numbers that are their own identity, and a heap object needs
+/// a walk.  So does NOINDIRECT, which asks for the binding as it is wrapped,
+/// and a keymap of which no index is kept.
 fn candidates(cx: &mut Leaf<'_>, maps: &[Value], definition: Value, noindirect: bool, nomenus: bool) -> Faulty<Value> {
-    if nomenus && !noindirect {
-        let table = cached(cx, maps)?;
-        return Ok(match cx.completion_hash_find(table, definition)? {
-            Some((_, sequences)) => sequences,
-            None => cx.vector(&[]),
-        });
+    let by_eql = nomenus && !noindirect;
+    if (by_eql || !noindirect && !matches!(definition.tag(), 0 | 3))
+        && let Some(found) = index::sequences(cx, maps, definition, nomenus)?
+    {
+        return Ok(found);
     }
-    cx.set_hidden_value(CACHE, Value::NIL);
-    let (structural, wrappers) = (definition.tag() == 3, Wrappers::new(cx));
-    let found = bound(cx, maps, nomenus, |cx, binding| {
+    let (structural, positioned, wrappers) = (definition.tag() == 3, cx.symbols_with_pos_enabled(), Wrappers::new(cx));
+    let rows = bound(cx, maps, nomenus, |cx, binding| {
         let binding = if noindirect { binding } else { keyelt(cx, wrappers, binding)? };
-        Ok((binding == definition || structural && equal(cx, binding, definition)?).then_some(Value::NIL))
+        let found = binding == definition || if by_eql { cx.eql(binding, definition) } else {
+            positioned && cx.eq(binding, definition) || structural && equal(cx, binding, definition)?
+        };
+        Ok(found.then_some(Value::NIL))
     })?;
-    Ok(cx.vector_from(found.into_iter().map(|(_, sequence)| sequence).collect()))
+    let mut found = Vec::with_capacity(rows.len());
+    gather(cx, &mut Steps::default(), &mut found, rows.into_iter().map(|(_, sequence)| sequence))?;
+    Ok(cx.vector_from(found))
 }

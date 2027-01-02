@@ -1,0 +1,368 @@
+//! The reverse index of a keymap: each binding reachable from it with its
+//! key sequences, kept while nothing the walk that found them read changed.
+//!
+//! A walk reads three things. Conses, vectors and char-tables are watched
+//! (`Kind::WhereIs`), so a raw `setcdr` counts as a `define-key` does. A
+//! symbol's function may make it a prefix: once any function cell is
+//! written, the index stands if no symbol that named something was and no
+//! other names anything now. `meta-prefix-char` is compared, and so are the
+//! symbols that mark an item, an autoload or a keymap: `unintern` can make
+//! each another.
+//!
+//! Lisp never holds an index's own sequences, and a lookup under way holds no
+//! others: Lisp gets a new copy of each key (`query::given`).
+//!
+//! Nothing here keeps a keymap Lisp dropped, though an index that no longer
+//! stands is there until the next lookup. The indexes are held by a weak table
+//! keyed by their keymaps, an index's sequences by one keyed by their bindings.
+//! Symbols are held by number, as an uninterned one may name a keymap, and a
+//! keymap with an event that leads to one, or may come to, gets no index
+//! (`plain`).
+use super::{Chain, Eql, Faulty, Wrappers, bound, eql_key, gather, keyelt, keymap_loaded, mouse_prefix, unwrapped, variable};
+use crate::hash::Test;
+use crate::prim::{Fault, Kind, Leaf};
+use crate::quit::{KERNEL_CHUNK, Steps};
+use crate::{HashMap, HashSet, Value};
+
+/// The internal symbol whose value cell holds the indexes, so the collector
+/// traces and forwards them like any symbol's value: (STORES . INDEXES), the
+/// indexes of use while the cells they watch have taken STORES stores.
+const INDEXES: &str = "#:vm2-where-is-cache";
+/// The conses `map_resolve` reads of a function that is a list: an
+/// autoload's `(autoload FILE DOC INTERACTIVE KEYMAP)`.
+const AUTOLOAD_CELLS: usize = 5;
+/// The conses `unwrapped` reads of `(menu-item NAME DEFN . PROPERTIES)`.
+const ITEM_CELLS: usize = 3;
+
+fn push_cells(cx: &Leaf<'_>, cells: &mut Vec<Value>, mut list: Value, count: usize) {
+    for _ in 0..count {
+        let Some((_, rest)) = cx.pair(list) else { break };
+        cells.push(list);
+        list = rest;
+    }
+}
+
+/// What a walk of the keymaps reachable from one may read: every cell of
+/// their structure, shadowed or not, and every symbol in place of a keymap.
+#[derive(Default)]
+struct Reads {
+    cells: Vec<Value>,
+    /// The symbols whose function is a list or another symbol.
+    names: Vec<Value>,
+    /// The others: a command may be redefined, as long as it stays one.
+    commands: Vec<Value>,
+    /// The keymaps, char-tables and symbols met.
+    met: HashSet<u64>,
+    /// The keymaps still to read.
+    queue: Vec<Value>,
+    steps: Steps,
+}
+/// Why a read stopped: at what an index cannot keep, which a walk without one
+/// answers for, or at a C-g, which ends the lookup.
+enum Halt { Unkept, Quit(Fault) }
+type Read = std::result::Result<(), Halt>;
+
+/// Whether an index may hold the event EVENT of a keymap's list: a character
+/// or an interned symbol. Any other may keep a keymap: a menu's string by a
+/// text property, a cons, a range even, by what Lisp stores in it later. The
+/// ranges of a char-table are conses the walk makes, which Lisp never holds.
+fn plain(cx: &Leaf<'_>, event: Value) -> bool {
+    match cx.kind(event) {
+        Kind::Symbol => !cx.symbol_reclaimable(event),
+        kind => kind == Kind::Integer,
+    }
+}
+impl Reads {
+    /// None when no index of MAP can be kept.
+    fn of(cx: &mut Leaf<'_>, map: Value) -> Faulty<Option<Self>> {
+        let (wrappers, mut reads) = (Wrappers::new(cx), Self::default());
+        reads.keymap(map);
+        while let Some(map) = reads.queue.pop() {
+            match reads.spine(cx, wrappers, map) {
+                Ok(()) => {}
+                Err(Halt::Unkept) => return Ok(None),
+                Err(Halt::Quit(fault)) => return Err(fault),
+            }
+        }
+        Ok(Some(reads))
+    }
+    fn step(&mut self, cx: &mut Leaf<'_>) -> Read {
+        cx.map_step(&mut self.steps).map_err(Halt::Quit)
+    }
+    fn keymap(&mut self, map: Value) {
+        if self.met.insert(map.0) { self.queue.push(map); }
+    }
+    /// The list MAP, to its end or to the keymap it inherits from.
+    fn spine(&mut self, cx: &mut Leaf<'_>, wrappers: Wrappers, map: Value) -> Read {
+        let (mut tail, mut chain) = (map, Chain::new(map));
+        while let Some((element, rest)) = cx.pair(tail) {
+            self.step(cx)?;
+            chain.advance(rest).map_err(|_| Halt::Unkept)?;
+            self.cells.push(tail);
+            self.element(cx, wrappers, element)?;
+            tail = rest;
+            if cx.pair(tail).is_some_and(|(head, _)| cx.map_is_head(head)) { break; }
+        }
+        self.definition(cx, tail)
+    }
+    fn element(&mut self, cx: &mut Leaf<'_>, wrappers: Wrappers, element: Value) -> Read {
+        match cx.kind(element) {
+            Kind::Cons => {
+                let Some((head, binding)) = cx.pair(element) else { return Ok(()) };
+                if cx.map_is_head(head) { self.keymap(element); return Ok(()); }
+                if !plain(cx, head) { return Err(Halt::Unkept); }
+                self.cells.push(element);
+                self.binding(cx, wrappers, binding)
+            }
+            Kind::Vector => {
+                self.cells.push(element);
+                cx.vector_values(element).map_err(|_| Halt::Unkept)?.into_iter().try_for_each(|binding| self.binding(cx, wrappers, binding))
+            }
+            Kind::CharTable => self.char_table(cx, wrappers, element),
+            _ => self.definition(cx, element),
+        }
+    }
+    fn char_table(&mut self, cx: &mut Leaf<'_>, wrappers: Wrappers, mut table: Value) -> Read {
+        while table != Value::NIL && self.met.insert(table.0) {
+            self.cells.push(table);
+            // A walk decodes the strings of a Unicode property table.
+            if cx.is_uniprop(table) { return Err(Halt::Unkept); }
+            for binding in cx.map_table_bindings(table) { self.binding(cx, wrappers, binding)?; }
+            table = cx.map_table_parent(table);
+        }
+        Ok(())
+    }
+    /// BINDING and what it wraps, as `keyelt` reads them.
+    fn binding(&mut self, cx: &mut Leaf<'_>, wrappers: Wrappers, binding: Value) -> Read {
+        let (mut object, mut chain) = (binding, Chain::new(binding));
+        loop {
+            self.step(cx)?;
+            push_cells(cx, &mut self.cells, object, ITEM_CELLS);
+            let Some((inner, _)) = unwrapped(cx, wrappers, object) else { break };
+            object = inner;
+            chain.advance(object).map_err(|_| Halt::Unkept)?;
+        }
+        self.definition(cx, object)
+    }
+    /// VALUE, which may be a keymap or a symbol that names one.
+    fn definition(&mut self, cx: &mut Leaf<'_>, value: Value) -> Read {
+        if value == Value::NIL { return Ok(()); }
+        match cx.kind(value) {
+            Kind::Symbol => self.symbol(cx, value),
+            // `symbols-with-pos-enabled` decides what it is `eq` to.
+            Kind::SymbolWithPos => Err(Halt::Unkept),
+            _ => {
+                if cx.pair(value).is_some_and(|(head, _)| cx.map_is_head(head)) { self.keymap(value); }
+                Ok(())
+            }
+        }
+    }
+    /// SYMBOL and its aliases, each once, to the function at their end.
+    fn symbol(&mut self, cx: &mut Leaf<'_>, mut symbol: Value) -> Read {
+        while self.met.insert(symbol.0) {
+            self.step(cx)?;
+            if !cx.names_another(symbol) {
+                self.commands.push(symbol);
+                break;
+            }
+            self.names.push(symbol);
+            let function = cx.symbol_function(symbol).map_err(|_| Halt::Unkept)?;
+            if cx.kind(function) != Kind::Symbol {
+                push_cells(cx, &mut self.cells, function, AUTOLOAD_CELLS);
+                return self.definition(cx, function);
+            }
+            symbol = function;
+        }
+        Ok(())
+    }
+}
+
+/// The indexes of use now: none once a watched cell took a store.
+fn indexes(cx: &mut Leaf<'_>) -> Value {
+    let stores = cx.where_is_stores();
+    if let Some((at, indexes)) = cx.hidden_value_if_bound(INDEXES).and_then(|cache| cx.pair(cache))
+        && at == stores
+    {
+        return indexes;
+    }
+    let indexes = cx.weak_table(Test::Eq);
+    let cache = cx.cons(stores, indexes);
+    cx.set_hidden_value(INDEXES, cache);
+    indexes
+}
+
+/// The table of INDEX, [WRITES NAMES VERSIONS COMMANDS VERSIONS TABLE
+/// META-PREFIX . MARKERS], unless a symbol's function, another META-PREFIX or
+/// other MARKERS (`keymap_markers`) make another walk of it. NAMES and
+/// COMMANDS, symbols by number (`symbol_slots`), had their VERSIONS, and
+/// COMMANDS named nothing, when function cells had taken WRITES writes in all,
+/// the one compare most lookups need.
+/// An index holds its markers, so no new symbol takes an uninterned one's
+/// place in memory.
+fn current(cx: &mut Leaf<'_>, index: Value, meta_prefix: Value, markers: [Value; 4]) -> Faulty<Option<Value>> {
+    let Some(&[writes, names, of_names, commands, of_commands, table, of_meta_prefix, ref of_markers @ ..]) = cx.vector_slots(index) else { return Ok(None) };
+    if meta_prefix != of_meta_prefix || *of_markers != markers { return Ok(None); }
+    let now = cx.function_writes();
+    if writes != now {
+        if cx.function_versions(names)? != of_names { return Ok(None); }
+        let redefined = cx.function_versions(commands)?;
+        if redefined != of_commands {
+            if cx.any_names_another(commands)? { return Ok(None); }
+            cx.vector_set(index, Value::expect_fixnum(4), redefined)?;
+        }
+        cx.vector_set(index, Value::expect_fixnum(0), now)?;
+    }
+    Ok(Some(table))
+}
+
+/// MAP's table (`current`), by one walk of it: from each binding, menus aside
+/// and indirection followed, to (TYPED . ALL). ALL is its key sequences; TYPED
+/// is nil until asked for (`typed`). While the index stands its keymap holds
+/// every binding, so the weak table loses none.
+fn walked(cx: &mut Leaf<'_>, map: Value) -> Faulty<Value> {
+    // The bindings in the order first met.
+    let mut slots: HashMap<Eql, usize> = HashMap::default();
+    let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
+    let (wrappers, mut steps) = (Wrappers::new(cx), Steps::default());
+    for (binding, sequence) in bound(cx, &[map], false, |cx, binding| keyelt(cx, wrappers, binding).map(Some))? {
+        cx.map_step(&mut steps)?;
+        let slot = *slots.entry(eql_key(cx, binding)).or_insert_with(|| { groups.push((binding, Vec::new())); groups.len() - 1 });
+        groups[slot].1.push(sequence);
+    }
+    let table = cx.weak_table(Test::Eql);
+    for (binding, all) in groups {
+        cx.map_step(&mut steps)?;
+        let all = cx.vector_from(all);
+        let rows = cx.cons(Value::NIL, all);
+        cx.table_put(table, binding, rows)?;
+    }
+    Ok(table)
+}
+
+/// A new index of MAP (`current`) and its table, or None when none can be
+/// kept. A C-g ends it with nothing kept but watches.
+fn built(cx: &mut Leaf<'_>, map: Value, meta_prefix: Value, markers: [Value; 4]) -> Faulty<Option<(Value, Value)>> {
+    let Some(Reads { cells, names, commands, .. }) = Reads::of(cx, map)? else { return Ok(None) };
+    let table = walked(cx, map)?;
+    for cells in cells.chunks(KERNEL_CHUNK) {
+        cx.map_poll()?;
+        cx.watch_where_is(cells);
+    }
+    let writes = cx.function_writes();
+    let (names, commands) = (cx.symbol_slots(&names)?, cx.symbol_slots(&commands)?);
+    let (of_names, of_commands) = (cx.function_versions(names)?, cx.function_versions(commands)?);
+    let index = [&[writes, names, of_names, commands, of_commands, table, meta_prefix][..], &markers[..]].concat();
+    Ok(Some((cx.vector_from(index), table)))
+}
+
+/// The table of the keymap MAP, walked only when no index of it is current.
+/// None when none can be kept: what MAP reads is not watched, or its meta
+/// prefix may be a menu's, which the sequences no longer tell.
+fn table(cx: &mut Leaf<'_>, map: Value) -> Faulty<Option<Value>> {
+    let meta_prefix = variable(cx, "meta-prefix-char")?;
+    if meta_prefix.integer_value().is_none() { return Ok(None); }
+    let (markers, held) = (cx.keymap_markers(), indexes(cx));
+    let index = cx.completion_hash_find(held, map)?.map_or(Value::NIL, |(_, index)| index);
+    if let Some(table) = current(cx, index, meta_prefix, markers)? { return Ok(Some(table)); }
+    let (kept, table) = built(cx, map, meta_prefix, markers)?.unzip();
+    if kept.is_some() || index != Value::NIL { cx.table_put(held, map, kept.unwrap_or(Value::NIL))?; }
+    Ok(table)
+}
+
+/// Of ROWS, (TYPED . ALL), TYPED: those of ALL under no mouse or menu prefix,
+/// found once.
+fn typed(cx: &mut Leaf<'_>, rows: Value, typed: Value, all: Value) -> Faulty<Value> {
+    if typed != Value::NIL { return Ok(typed); }
+    let (mut typed, mut steps) = (Vec::new(), Steps::default());
+    for sequence in cx.vector_values(all)? {
+        cx.map_step(&mut steps)?;
+        let events = cx.vector_values(sequence)?;
+        if events.len() < 2 || !mouse_prefix(cx, &events)? { typed.push(sequence); }
+    }
+    let typed = cx.vector_from(typed);
+    cx.setcar(rows, typed)?;
+    Ok(typed)
+}
+
+/// The key sequences bound to DEFINITION, as `eql` tells it, in MAPS in
+/// order, as a Lisp vector, or None when a map has no table: the indexes' own,
+/// which Lisp may not get. NOMENUS leaves out those under a mouse or menu
+/// prefix.
+pub(super) fn sequences(cx: &mut Leaf<'_>, maps: &[Value], definition: Value, nomenus: bool) -> Faulty<Option<Value>> {
+    let mut found = Vec::new();
+    for &map in maps {
+        cx.map_poll()?;
+        let map = keymap_loaded(cx, map)?;
+        let Some(table) = table(cx, map)? else { return Ok(None) };
+        let Some((_, rows)) = cx.completion_hash_find(table, definition)? else { continue };
+        let Some((kept, all)) = cx.pair(rows) else { continue };
+        found.push(if nomenus { typed(cx, rows, kept, all)? } else { all });
+    }
+    if let &[only] = &found[..] { return Ok(Some(only)); }
+    let (mut sequences, mut steps) = (Vec::new(), Steps::default());
+    for rows in found {
+        let rows = cx.vector_values(rows)?;
+        gather(cx, &mut steps, &mut sequences, rows)?;
+    }
+    Ok(Some(cx.vector_from(sequences)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Reached, accessible, check_ends, elements};
+    use super::*;
+    use crate::Vm;
+    use crate::quit::query_polls::{count, press};
+
+    type Loop = fn(&mut Leaf<'_>, Value) -> Faulty<()>;
+
+    /// A press already counted ends each loop that grows with a keymap at its
+    /// own poll: over a long list or a long vector of bindings, what an index
+    /// reads, the check that its lists end and the walk, the pick of the
+    /// sequences typed and the read of a list of them. With no press each runs
+    /// to its end.
+    #[test]
+    fn a_press_ends_each_loop_over_a_keymap() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let signal = std::sync::Arc::new(crate::quit::QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        let [list, vector, sequences] = ["(cons 'keymap (make-list 5000 (cons ?a 'c)))", "(list 'keymap (make-vector 5000 'c))", "(make-vector 5000 [?a ?b])"]
+            .map(|source| vm.eval_source_raw(source).unwrap());
+        vm.enter_busy();
+        let quit = vm.intern("quit");
+        let loops: [(&str, Value, Loop); 6] = [
+            ("read of a list", list, |cx, map| Reads::of(cx, map).map(drop)),
+            ("read of a vector", vector, |cx, map| Reads::of(cx, map).map(drop)),
+            ("check of a list", list, |cx, map| check_ends(cx, &mut Steps::default(), &mut HashMap::default(), map)),
+            ("walk of a vector", vector, |cx, map| accessible(cx, Some(Reached { keys: Vec::new(), map }), 0).map(drop)),
+            ("pick of the typed", sequences, |cx, all| { let rows = cx.cons(Value::NIL, all); typed(cx, rows, Value::NIL, all).map(drop) }),
+            ("read of the sequences found", list, |cx, found| elements(cx, found).map(drop)),
+        ];
+        for (name, over, run) in loops {
+            assert!(run(&mut Leaf::new(&mut vm), over).is_ok(), "{name}");
+            assert!(signal.interrupt(), "a busy evaluator takes the press");
+            assert!(matches!(run(&mut Leaf::new(&mut vm), over), Err(Fault::Signal(condition, _)) if condition == quit), "{name} went on");
+        }
+    }
+
+    /// Nor do the sequences of many keymaps hold C-g off while they are put
+    /// together: one keymap 200 times over, whose index stands, has 40,000.
+    #[test]
+    fn a_press_ends_the_join_of_what_many_keymaps_bind() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.enter_busy();
+        let (signal, command) = (vm.quit_signal(), vm.intern("c"));
+        let maps = [vm.eval_source_raw("(list 'keymap (make-vector 200 'c))").unwrap(); 200];
+        let mut join = || {
+            let mut cx = Leaf::new(&mut vm);
+            let found = sequences(&mut cx, &maps, command, false).ok()?.expect("an index");
+            cx.vector_len(found).ok()
+        };
+        assert_eq!(join(), Some(40_000));
+        // Each keymap has a poll of its own, and the join one each 1,024.
+        for at in [201, 239] { assert_eq!(press(&signal, at, &mut join), (None, at)); }
+        assert_eq!(count(None, join), (Some(40_000), 239));
+    }
+}

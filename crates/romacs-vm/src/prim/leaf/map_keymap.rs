@@ -102,6 +102,28 @@ impl Leaf<'_> {
             }
         }
     }
+    /// Where a C-g ends the primitive that goes over a keymap. The quit scope
+    /// is the poll's alone, whichever entry or continuation its loop is under.
+    #[cold]
+    pub(crate) fn map_poll(&mut self) -> std::result::Result<(), Fault> {
+        // Where a test counts the polls and presses (`query_polls::press`).
+        #[cfg(test)]
+        crate::quit::NativeStop::never().due();
+        self.quittable(Self::native_poll)
+    }
+    /// A step of a loop that grows with a keymap, which STEPS polls in.
+    #[inline]
+    pub(crate) fn map_step(&mut self, steps: &mut crate::quit::Steps) -> std::result::Result<(), Fault> {
+        if steps.tick() { self.map_poll() } else { Ok(()) }
+    }
+    /// The bindings TABLE itself holds, its default among them, in no order
+    /// a walk gives them.
+    pub(crate) fn map_table_bindings(&self, table: Value) -> Vec<Value> {
+        let Some(data::Object::CharTable(t)) = self.vm.object_if(table) else { return Vec::new() };
+        let mut bindings = t.entry_values();
+        bindings.push(t.default());
+        bindings
+    }
     /// GNU `get_keymap`: non-loading predicates recognize keymap autoloads;
     /// loading callers return the descriptor for a traced T2 call.
     pub(crate) fn map_resolve(

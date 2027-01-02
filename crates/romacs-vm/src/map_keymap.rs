@@ -448,7 +448,10 @@ impl Cursor {
         Ok(None)
     }
 
+    /// The next step that needs its caller. Keymaps with no binding need none,
+    /// however many, so the frames that give the caller nothing poll here.
     pub(super) fn next(&mut self, cx: &mut Leaf<'_>) -> Result<Advance, Fault> {
+        let mut steps = crate::quit::Steps::default();
         while let Some(frame) = self.stack.pop() {
             match frame {
                 MapFrame::Resolve { object, required } => {
@@ -479,6 +482,7 @@ impl Cursor {
                     self.stack.push(MapFrame::Advance(tail));
                 }
             }
+            cx.map_step(&mut steps)?;
         }
         Ok(Advance::Done(self.result))
     }

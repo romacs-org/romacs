@@ -14,9 +14,13 @@ fn where_is_matches_recorded_gnu_bindings() {
             .expect("install T3 keymap traversal");
         let source = case["source"].as_str().unwrap();
         let result = eval_display(&mut vm, source);
+        // `expected` is GNU's output as recorded. Where Romacs means to give
+        // another, as it keeps no cache that Lisp corrupted, the case has it
+        // as `romacs_expected`, and why as `divergence`.
+        let expected = case.get("romacs_expected").unwrap_or(&case["expected"]);
         assert_eq!(
             result.as_deref(),
-            Ok(case["expected"].as_str().unwrap()),
+            Ok(expected.as_str().unwrap()),
             "{}: {source}",
             case["name"]
         );

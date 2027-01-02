@@ -3,6 +3,7 @@
 use super::{candidates, elements, equal, integer, variable, Faulty, Stop, Walk, META, NON_META_MODIFIERS};
 use crate::keymap::Walked;
 use crate::prim::{Fault, Kind, Leaf};
+use crate::quit::Steps;
 use crate::{HashMap, Value};
 
 /// `where-is-preferred-modifier` as modifier bits (`parse_solitary_modifier`).
@@ -56,10 +57,12 @@ fn sequence_hash(cx: &Leaf<'_>, events: &[Value]) -> u64 {
 }
 /// SEQUENCES without those `equal` to an earlier one: inherited keymaps
 /// give a sequence more than once.
-fn distinct(cx: &Leaf<'_>, sequences: Vec<Value>) -> Faulty<Vec<Value>> {
+fn distinct(cx: &mut Leaf<'_>, sequences: impl IntoIterator<Item = Value>) -> Faulty<Vec<Value>> {
+    let mut steps = Steps::default();
     let mut seen: HashMap<u64, Vec<Value>> = HashMap::default();
     let mut kept = Vec::new();
     for sequence in sequences {
+        cx.map_step(&mut steps)?;
         let alike = seen.entry(sequence_hash(cx, &cx.vector_values(sequence)?)).or_default();
         if !alike.iter().try_fold(false, |seen, &other| Ok::<_, Fault>(seen || equal(cx, other, sequence)?))? {
             alike.push(sequence);
@@ -67,6 +70,18 @@ fn distinct(cx: &Leaf<'_>, sequences: Vec<Value>) -> Faulty<Vec<Value>> {
         }
     }
     Ok(kept)
+}
+
+/// SEQUENCE as Lisp gets it, to keep or write to: a copy, its character
+/// ranges too, which a walk makes anew.
+fn given(cx: &mut Leaf<'_>, sequence: Value) -> Faulty<Value> {
+    let mut events = cx.vector_values(sequence)?;
+    for event in &mut events {
+        if let Some((from, to)) = cx.pair(*event).filter(|(from, to)| from.integer_value().is_some() && to.integer_value().is_some()) {
+            *event = cx.cons(from, to);
+        }
+    }
+    Ok(cx.vector_from(events))
 }
 
 /// Where a query is.
@@ -88,6 +103,11 @@ const STAGES: [Stage; 4] = [Stage::Remap, Stage::Advertised, Stage::Sequence, St
 /// kept as `values` in the primitive's saved registers, and goes on from
 /// them with the filter's result.  Nothing is found twice: the keymaps
 /// searched, the sequences still to check and those found are the query's.
+/// Those may be an index's own, and a filter may write to any key Lisp was
+/// given: a sequence becomes Lisp's only in the answer (`given`).
+///
+/// A symbol with position is its bare symbol wherever a query takes one up,
+/// its definition or a lookup's binding, while `symbols-with-pos-enabled`.
 pub(crate) struct Query {
     definition: Value,
     firstonly: Value,
@@ -128,6 +148,7 @@ impl Query {
         } else {
             cx.current_active_maps(false, Value::NIL)?
         };
+        let (definition, firstonly) = (cx.sympos_bare(definition), cx.sympos_bare(firstonly));
         Ok(Self {
             definition, firstonly, noindirect, no_remap, maps, modifier: preferred_modifier(cx)?, stage: Stage::Remap,
             pending: Value::NIL, at: 0, later: Value::NIL, remapped: false, found: Value::NIL, carried: Value::NIL,
@@ -167,6 +188,7 @@ impl Query {
     /// character when it reaches it).
     pub(crate) fn advance(&mut self, cx: &mut Leaf<'_>) -> Walk<Value> {
         loop {
+            cx.map_poll()?;
             let key = match self.next(cx)? {
                 Next::Answer(answer) => return Ok(answer),
                 Next::Lookup(key) => key,
@@ -207,7 +229,7 @@ impl Query {
     /// the key is too long for the keymaps: the query's answer when that is
     /// its first key, else None.
     pub(crate) fn looked_up(&mut self, cx: &mut Leaf<'_>, binding: Value) -> Faulty<Option<Value>> {
-        let binding = if binding.integer_value().is_some() { Value::NIL } else { binding };
+        let binding = if binding.integer_value().is_some() { Value::NIL } else { cx.sympos_bare(binding) };
         match self.stage {
             Stage::Remap => {
                 if !self.no_remap && binding != Value::NIL { self.definition = binding; }
@@ -247,18 +269,26 @@ impl Query {
     /// The query's value once every sequence is checked: those found, each
     /// once, or with FIRSTONLY the one it prefers.
     fn answer(&self, cx: &mut Leaf<'_>) -> Faulty<Value> {
-        let mut found = elements(cx, self.found)?;
-        found.reverse();
+        let (found, mut steps) = (elements(cx, self.found)?, Steps::default());
         if self.firstonly == Value::NIL {
-            let found = distinct(cx, found)?;
-            return Ok(found.iter().rev().fold(Value::NIL, |tail, &sequence| cx.cons(sequence, tail)));
+            let mut answer = Value::NIL;
+            for sequence in distinct(cx, found.into_iter().rev())?.into_iter().rev() {
+                cx.map_step(&mut steps)?;
+                let sequence = given(cx, sequence)?;
+                answer = cx.cons(sequence, answer);
+            }
+            return Ok(answer);
         }
         // No sequence uses the preferred modifier: the best of the others,
         // the first found.
-        let plain = if self.modifier == 0 { None } else {
-            found.iter().copied().find(|&sequence| cx.vector_values(sequence).is_ok_and(|events| preferred(&events, self.modifier) > 0))
-        };
-        Ok(plain.or(found.first().copied()).unwrap_or(Value::NIL))
+        let mut best = found.last().copied();
+        if self.modifier != 0 {
+            for &sequence in found.iter().rev() {
+                cx.map_step(&mut steps)?;
+                if preferred(&cx.vector_values(sequence)?, self.modifier) > 0 { best = Some(sequence); break; }
+            }
+        }
+        best.map_or(Ok(Value::NIL), |sequence| given(cx, sequence))
     }
     /// SEQUENCE, the one at `at`, runs VALUE: note it when that is the
     /// definition, and give it when it is the first key asked for.
@@ -273,10 +303,14 @@ impl Query {
         {
             let maps = elements(cx, self.maps)?;
             let sequences = self.candidates(cx, &maps, *command)?;
-            for sequence in cx.vector_values(sequences)?.into_iter().rev() { self.later = cx.cons(sequence, self.later); }
+            let mut steps = Steps::default();
+            for sequence in cx.vector_values(sequences)?.into_iter().rev() {
+                cx.map_step(&mut steps)?;
+                self.later = cx.cons(sequence, self.later);
+            }
             return Ok(None);
         }
-        // One entry stands for a menu's strings; the cache shares SEQUENCE.
+        // One entry stands for a menu's strings.
         if events.last().is_some_and(|&last| cx.is_string(last)) {
             *events.last_mut().expect("an event") = cx.string("(any string)");
             sequence = cx.vector(&events);
@@ -285,6 +319,116 @@ impl Query {
         let ignored = matches!(events[..], [event] if cx.kind(event) == Kind::Symbol && cx.symbol_property(event, non_key)? != Value::NIL);
         if !ignored { self.found = cx.cons(sequence, self.found); }
         let first = self.firstonly == cx.intern("non-ascii") || self.firstonly != Value::NIL && preferred(&events, self.modifier) == 2;
-        Ok(first.then_some(sequence))
+        if first { given(cx, sequence).map(Some) } else { Ok(None) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Vm;
+    use crate::quit::query_polls::{count, press};
+
+    fn vm() -> Vm {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.enter_busy();
+        vm
+    }
+    /// The events of the first key of DEFINITION in MAPS, none when it has
+    /// none, or None for a quit.
+    fn first_key(vm: &mut Vm, definition: Value, maps: Value) -> Option<Vec<Value>> {
+        let quit = vm.intern("quit");
+        let mut cx = Leaf::new(vm);
+        match Query::new(&mut cx, definition, maps, Value::TRUE, false, false).map_err(Stop::from).and_then(|mut query| query.advance(&mut cx)) {
+            Ok(key) => Some(cx.vector_values(key).unwrap_or_default()),
+            Err(Stop::Fault(Fault::Signal(condition, _))) if condition == quit => None,
+            _ => panic!("neither a key nor a quit"),
+        }
+    }
+
+    /// C-g ends the first lookup in a large keymap at the poll it comes
+    /// before, whichever that is, and a lookup that quit while it made an
+    /// index keeps none of it: the next walks the keymap and finds the key.
+    #[test]
+    fn a_press_ends_a_cold_lookup_at_any_poll() {
+        let mut vm = vm();
+        let (signal, command) = (vm.quit_signal(), vm.intern("c"));
+        let maps = vm.eval_source_raw("(let ((map (list (make-vector 3000 'c))) (i 0)) (while (< i 3000) (setq map (cons (cons (+ i 4000) i) map) i (1+ i))) (list (cons 'keymap map)))").unwrap();
+        assert!(signal.interrupt(), "a busy evaluator takes the press");
+        assert_eq!(first_key(&mut vm, command, maps), None, "a press that came before");
+        let key = Some(vec![Value::expect_fixnum(0)]);
+        let [cold, warm] = [(); 2].map(|()| {
+            let (found, polls) = count(None, || first_key(&mut vm, command, maps));
+            assert_eq!(found, key);
+            polls
+        });
+        assert!(cold > warm + 12, "{cold} polls in a cold lookup, {warm} in a warm one");
+        for at in 1..=cold {
+            // A store into the keymap makes the next lookup a cold one.
+            let cx = &mut Leaf::new(&mut vm);
+            let entry = cx.pair(maps).and_then(|(map, _)| cx.pair(map)).and_then(|(_, rest)| cx.pair(rest)).expect("an entry").0;
+            cx.setcdr(entry, Value::expect_fixnum(at)).ok().expect("a store");
+            let (found, polls) = press(&signal, at, || first_key(&mut vm, command, maps));
+            assert_eq!((found, polls), (None, at), "pressed at poll {at} of {cold}");
+            let walks = vm.where_is_walks();
+            assert_eq!(first_key(&mut vm, command, maps), key, "after a quit at poll {at}");
+            assert!(vm.where_is_walks() == walks + 1 || at > cold - warm, "a quit at poll {at} of {cold} left an index");
+        }
+    }
+
+    /// Nor do keymaps with no binding hold it off, which the walk meets a
+    /// billion times over here and gives nothing for.
+    #[test]
+    fn a_press_ends_a_walk_that_finds_no_binding() {
+        let mut vm = vm();
+        let signal = vm.quit_signal();
+        let parts = vm.eval_source_raw("(let ((shared (lambda (levels) (let ((map (list 'keymap))) (while (> levels 0) (setq map (list 'keymap map map) levels (1- levels))) (list map)))))
+                                          (vector 1.5 (funcall shared 14) (funcall shared 30)))").unwrap();
+        let [definition, small, large] = Leaf::new(&mut vm).vector_values(parts).ok().expect("a vector")[..] else { panic!("three parts") };
+        let (found, polls) = count(None, || first_key(&mut vm, definition, small));
+        assert_eq!(found, Some(Vec::new()));
+        assert!(polls > 30, "{polls} polls while 32,768 keymaps are met");
+        assert_eq!(press(&signal, 30, || first_key(&mut vm, definition, large)), (None, 30));
+    }
+
+    /// Nor do the symbols of a large index, looked over again when a function
+    /// was written: an unrelated one's, or one of theirs. The index stands.
+    #[test]
+    fn a_press_ends_the_check_of_an_index() {
+        let mut vm = vm();
+        let signal = vm.quit_signal();
+        let parts = vm.eval_source_raw("(let ((map nil) (i 0)) (while (< i 5000) (setq map (cons (cons i (make-symbol \"c\")) map) i (1+ i)))
+                                          (vector (cdr (car map)) (list (cons 'keymap map)) (make-symbol \"other\") (symbol-function 'car)))").unwrap();
+        let [command, maps, other, function] = Leaf::new(&mut vm).vector_values(parts).ok().expect("a vector")[..] else { panic!("four parts") };
+        let key = Some(vec![Value::expect_fixnum(4999)]);
+        assert_eq!(first_key(&mut vm, command, maps), key);
+        let (_, warm) = count(None, || first_key(&mut vm, command, maps));
+        let walks = vm.where_is_walks();
+        for (written, scans) in [(other, 1), (command, 2)] {
+            let write = |vm: &mut Vm| { Leaf::new(vm).set_symbol_function(written, function).ok().expect("a function"); };
+            write(&mut vm);
+            let (found, polls) = count(None, || first_key(&mut vm, command, maps));
+            assert_eq!((found, polls), (key.clone(), warm + 5 * scans), "{scans} scans of 5,000 symbols");
+            for at in 1..=polls {
+                write(&mut vm);
+                assert_eq!(press(&signal, at, || first_key(&mut vm, command, maps)), (None, at));
+                assert_eq!(first_key(&mut vm, command, maps), key, "after a quit at poll {at}");
+            }
+        }
+        assert_eq!(vm.where_is_walks(), walks);
+    }
+
+    /// Nor does a command with many keys hold C-g off while each is compared.
+    #[test]
+    fn a_press_ends_the_compare_of_the_keys_found() {
+        let mut vm = vm();
+        let signal = vm.quit_signal();
+        let keys = vm.eval_source_raw("(make-vector 3000 [?a])").unwrap();
+        let mut cx = Leaf::new(&mut vm);
+        let keys = cx.vector_values(keys).ok().expect("keys");
+        assert_eq!(distinct(&mut cx, keys.clone()).ok().map(|kept| kept.len()), Some(1));
+        assert!(signal.interrupt(), "a busy evaluator takes the press");
+        assert!(matches!(distinct(&mut cx, keys), Err(Fault::Signal(..))));
     }
 }
