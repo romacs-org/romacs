@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::{self, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -6,7 +7,7 @@ use std::time::{Duration, Instant};
 use super::auth::resolve_password;
 use super::config::{ImapConfig, SecretString, TlsMode};
 use super::imap_parse::{
-    AppendUid, IdleEvent, ImapResponse, MailboxInfo, MessageHeaderInfo, ResponseCode,
+    AppendUid, IdleEvent, ImapResponse, ImapValue, MailboxInfo, MessageHeaderInfo, ResponseCode,
     SelectedMailbox, StatusKind, Untagged, UntaggedEvent, fetch_items_to_body,
     fetch_items_to_header_info, parse_raw_line, read_raw_line, untagged_to_event,
 };
@@ -287,20 +288,47 @@ impl<S: Read + Write> ImapClient<S> {
     ///
     /// # Errors
     ///
-    /// Returns `Network` or `Imap` errors on transport or server failure.
+    /// Returns `ImapRefused` if a UID has no FLAGS list or the command is refused,
+    /// and `Network` or `Imap` on transport or protocol failure.
     pub fn uid_fetch_flags(
         &mut self,
         sequence_set: &str,
     ) -> Result<Vec<MessageHeaderInfo>, NetError> {
         let cmd = format!("UID FETCH {sequence_set} (UID FLAGS)");
         let (untagged, _) = self.run_simple(&cmd)?;
-        Ok(untagged
-            .iter()
-            .filter_map(|item| match item {
-                Untagged::Fetch { items, .. } => fetch_items_to_header_info(items),
+        let mut rows = Vec::new();
+        let mut missing = HashSet::new();
+        for item in untagged {
+            let Untagged::Fetch { items, .. } = item else {
+                continue;
+            };
+            let mut fields = items.iter().filter(|(key, _)| key.eq_ignore_ascii_case("FLAGS"));
+            let expected_count = match (fields.next(), fields.next()) {
+                (Some((_, ImapValue::List(flags))), None) => Some(flags.len()),
                 _ => None,
-            })
-            .collect())
+            };
+            if let Some(info) = fetch_items_to_header_info(&items) {
+                // A missing, repeated or partially decoded list cannot establish the flags.
+                if expected_count == Some(info.flags.len()) {
+                    rows.push(info);
+                } else {
+                    missing.insert(info.uid);
+                }
+            }
+        }
+        // An unsolicited UID-only FETCH can precede or follow the complete row.
+        if !missing.is_empty() {
+            for row in &rows {
+                missing.remove(&row.uid);
+            }
+            if let Some(uid) = missing.into_iter().min() {
+                return Err(NetError::new(
+                    ErrorKind::ImapRefused,
+                    format!("missing or malformed FLAGS for UID {uid}"),
+                ));
+            }
+        }
+        Ok(rows)
     }
 
     /// Execute `UID FETCH <uid> (BODY.PEEK[])` and return the raw message bytes.
@@ -821,6 +849,63 @@ mod tests {
 
         client.logout().expect("logout");
         server.join().expect("server");
+    }
+
+    struct IdleStream {
+        input: io::Cursor<Vec<u8>>,
+        timeout: io::ErrorKind,
+        output: Vec<u8>,
+    }
+
+    impl Read for IdleStream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.input.read(buf)?;
+            if n == 0 {
+                self.input = io::Cursor::new(b"A0001 OK done\r\n".to_vec());
+                return Err(self.timeout.into());
+            }
+            Ok(n)
+        }
+    }
+
+    impl Write for IdleStream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.output.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl TimeoutControl for IdleStream {
+        fn set_read_timeout(&self, _: Option<Duration>) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn idle_partial_response_is_not_a_clean_timeout() {
+        for timeout in [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut] {
+            for prefix in ["", "* 1 EX", "* 1 FETCH (BODY[] {2}\r\nx", "* 1 FETCH (BODY[] {2}\r\nxy"] {
+                let stream = IdleStream {
+                    input: io::Cursor::new(format!("* OK hi\r\n+ idling\r\n{prefix}").into_bytes()),
+                    timeout,
+                    output: Vec::new(),
+                };
+                let wait = Duration::from_secs(5);
+                let (mut client, _) = ImapClient::from_connected_stream(stream, wait).expect("greeting");
+                let result = client.idle(wait).map_err(|e| e.kind);
+                let sent = client.reader.into_inner().output;
+                if prefix.is_empty() {
+                    assert_eq!(result, Ok(IdleEvent::Timeout));
+                    assert_eq!(sent, b"A0001 IDLE\r\nDONE\r\n");
+                } else {
+                    assert_eq!(result, Err(ErrorKind::Network), "{timeout:?} after {prefix:?}");
+                    assert_eq!(sent, b"A0001 IDLE\r\n");
+                }
+            }
+        }
     }
 
     #[test]
