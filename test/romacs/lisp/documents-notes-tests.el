@@ -102,7 +102,12 @@
     (cl-letf (((symbol-function 'make-temp-file) (lambda (&rest _) (error "No space left"))))
       (should (equal "text" (plist-get (cadr (documents-store-notes "book")) :note)))
       (documents-notes-tests--check-original)
-      (should-error (documents-store-add-note "book" 1 :note "unsaved")))))
+      (let* ((kill-ring nil)
+             (target (list (current-buffer) documents-database "book" 1 nil))
+             (err (should-error (documents-keep-note target :note "unsaved") :type 'user-error)))
+        (should (equal "unsaved" (car kill-ring)))
+        (should (string-match-p "read-only.*No space left" (error-message-string err))))
+      (should-error (sqlite-execute (documents-store--database) "CREATE TABLE accidental (x)")))))
 
 (ert-deftest documents-notes-reject-silent-changes-before-drop ()
   "A same-size rewrite can change text or lose NULLs without losing rows."
@@ -438,6 +443,19 @@ has the same fields, with the author who wrote that version of the text."
                                           "SELECT id,document,page,label,quote,note,areas,author,created
                                              FROM notes WHERE id=4")))
             (should (equal (documents-kept-notes) (cdr (buffer-local-value 'documents--notes peer))))))))))
+
+(ert-deftest documents-notes-unchanged-edit-preserves-the-agent-and-version ()
+  (documents-notes-tests--with-store
+    (documents-store-know "book" "/book" nil)
+    (documents-store-add-note "book" 1 :note "unchanged" :author "agent")
+    (with-temp-buffer
+      (setq documents--identity "book" documents--notes (documents--read-notes "book")
+            documents--pending '(1 . 0))
+      (let ((before (documents-kept-notes)))
+        (cl-letf (((symbol-function 'completing-read) (lambda (_ choices &rest _) (caar choices)))
+                  ((symbol-function 'read-string) (lambda (_ initial &rest _) initial)))
+          (documents-edit-note))
+        (should (equal before (documents-store-notes "book")))))))
 
 (ert-deftest documents-notes-chooser-edits-and-deletes-on-another-page ()
   (documents-notes-tests--with-store

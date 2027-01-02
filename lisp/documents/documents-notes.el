@@ -106,14 +106,15 @@
       (let* ((buffer (current-buffer))
              (text (read-string "Edit note: " (plist-get note :note)))
              (documents-database file))
-        (when (and (string-blank-p text) (not (plist-get note :quote)))
-          (user-error "Write a note or delete it"))
-        (condition-case err
-            (documents-store-edit-note id note (unless (string-blank-p text) text))
-          ((error quit)
-           (ignore-errors (documents-refresh-notes id))
-           (documents--note-error err text)))
-        (documents--note-saved buffer id))
+        (unless (equal text (or (plist-get note :note) ""))
+          (when (and (string-blank-p text) (not (plist-get note :quote)))
+            (user-error "Write a note or delete it"))
+          (condition-case err
+              (documents-store-edit-note id note (unless (string-blank-p text) text))
+            ((error quit)
+             (ignore-errors (documents-refresh-notes id))
+             (documents--note-error err text)))
+          (documents--note-saved buffer id)))
     (unless (and (equal id documents--identity) (equal file documents-database))
       (user-error "Document changed.  Choose a note again"))
     (unwind-protect

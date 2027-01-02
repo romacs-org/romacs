@@ -170,7 +170,7 @@ Use single-row queries that signal step errors even on an empty store."
       (when active (sqlite-rollback db))
       (when backup (sqlite-execute db "DETACH saved")))))
 
-(defvar documents-store--reader nil "Connection left on the old schema after a failed upgrade.")
+(defvar documents-store--reader nil "(DB . REASON) when an upgrade failed and DB is read-only.")
 
 (declare-function url-hexify-string "url-util" (string &optional allowed-chars))
 
@@ -190,9 +190,10 @@ Use single-row queries that signal step errors even on an empty store."
     (unless (sqlite-select db "SELECT 1 FROM original.sqlite_schema WHERE name='deleted_notes'")
       (sqlite-execute db "CREATE TEMP VIEW deleted_notes AS SELECT * FROM notes WHERE 0"))
     (sqlite-execute db "PRAGMA query_only = ON")
-    (setq documents-store--reader db)
-    (message "Documents: %s read-only. Upgrade failed (%s). Fix this and restart Romacs. See documents-database"
-             file (error-message-string err))))
+    (setq documents-store--reader
+          (cons db (format "Documents: %s read-only. Upgrade failed (%s). Fix this and restart Romacs. See documents-database"
+                           file (error-message-string err))))
+    (message "%s" (cdr documents-store--reader))))
 
 (defun documents-store--initialize (db)
   "Open a current DB without competing with a writer, or upgrade it once."
@@ -212,8 +213,8 @@ Use single-row queries that signal step errors even on an empty store."
 
 (defvar documents-store--connection nil "The open database: (FILE . CONNECTION), or nil.")
 
-(defun documents-store--database ()
-  "The open database `documents-database' names."
+(defun documents-store--database (&optional write)
+  "Open `documents-database', requiring WRITE access if requested."
   (unless (and (equal (car documents-store--connection) documents-database)
                (sqlitep (cdr documents-store--connection)))
     (make-directory (file-name-directory (expand-file-name documents-database)) t)
@@ -233,6 +234,8 @@ Use single-row queries that signal step errors even on an empty store."
             (setq documents-store--connection (cons documents-database database)))
         (unless (eq database (cdr documents-store--connection))
           (sqlite-close database)))))
+  (when (and write (eq (cdr documents-store--connection) (car documents-store--reader)))
+    (user-error "%s" (cdr documents-store--reader)))
   (cdr documents-store--connection))
 
 (defun documents-store-identity (file)
@@ -256,7 +259,7 @@ A symbolic link is what it points to."
 (defun documents-store--move (old id)
   "Move what document OLD has to document ID; ID's own place wins."
   (let ((database (documents-store--database)))
-    (when (and (not (eq database documents-store--reader))
+    (when (and (not (eq database (car documents-store--reader)))
                (sqlite-select database "SELECT 1 FROM documents WHERE id = ?" (list old)))
       (with-sqlite-transaction database
         (sqlite-execute database "INSERT OR IGNORE INTO documents (id, file, title, page, opened)
@@ -275,7 +278,7 @@ A symbolic link is what it points to."
 (defun documents-store-know (id file title)
   "Record document ID, TITLE, as in FILE, and that it was seen there.
 A document known already keeps the page it was left at."
-  (let ((database (documents-store--database)) (file (expand-file-name file)))
+  (let ((database (documents-store--database t)) (file (expand-file-name file)))
     (sqlite-execute database
                     "INSERT INTO documents (id, file, title, page, opened) VALUES (?, ?, ?, 1, ?)
                      ON CONFLICT (id) DO UPDATE SET file = excluded.file, title = excluded.title"
@@ -285,7 +288,7 @@ A document known already keeps the page it was left at."
 (defun documents-store-visit (id file title page)
   "Record that document ID, TITLE in FILE, is at PAGE, and was seen at FILE."
   (documents-store-know id file title)
-  (sqlite-execute (documents-store--database) "UPDATE documents SET page = ?, opened = ? WHERE id = ?"
+  (sqlite-execute (documents-store--database t) "UPDATE documents SET page = ?, opened = ? WHERE id = ?"
                   (list page (float-time) id)))
 
 (defun documents-store--save-places (visits)
@@ -294,7 +297,7 @@ Each entry holds a caller token, (ID FILE PAGE), title and database name."
   (when visits
     (condition-case err
         (let ((db (documents-store--database)))
-          (unless (eq db documents-store--reader)
+          (unless (eq db (car documents-store--reader))
             (with-sqlite-transaction db
               (cl-loop for visit in visits
                        for (_ (id file page) title) = visit
@@ -328,7 +331,7 @@ since, and not replaced by another edition after."
 ID must be known (`documents-store-know').
 QUOTE is the text it is about, over AREAS; NOTE what it says; AUTHOR who
 wrote it, nil the user."
-  (caar (sqlite-execute (documents-store--database)
+  (caar (sqlite-execute (documents-store--database t)
                         "INSERT INTO notes (document, page, label, quote, note, areas, author, created)
                          VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
                         (list id page label quote note (prin1-to-string areas) author (float-time)))))
@@ -363,18 +366,18 @@ Each is (:id :page :label :quote :note :areas :author :version)."
 
 (defun documents-store-edit-note (id note text)
   "Replace document ID's NOTE with the person's TEXT if still current."
-  (documents-store--change-note (documents-store--database)
+  (documents-store--change-note (documents-store--database t)
                                 "UPDATE notes SET note = ?, author = NULL, version = version + 1"
                                 id note text))
 
 (defun documents-store-delete-note (id note)
   "Delete document ID's NOTE if still current, keeping it for restoration."
-  (documents-store--change-note (documents-store--database) "DELETE FROM notes" id note))
+  (documents-store--change-note (documents-store--database t) "DELETE FROM notes" id note))
 
 (defun documents-store-restore-note (id note)
   "Restore document ID's latest deleted NOTE as a new version of its original id."
   (documents-store--change-note
-   (documents-store--database)
+   (documents-store--database t)
    (concat "INSERT INTO notes (id, document, page, label, quote, note, areas, author, created, version)
             SELECT id, document, page, label, quote, note, areas, author, created, version + 1 FROM "
            documents-store--restorable)
