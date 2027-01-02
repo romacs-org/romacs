@@ -111,18 +111,26 @@ impl Vm {
         }
     }
 
+    /// Run redisplay Lisp as a turn without pairing it with a snapshot.
+    ///
+    /// # Errors
+    /// As `prepare_redisplay_turn`'s.
+    pub fn run_redisplay_turn(&mut self, id: TurnId) -> Result<Option<Wait>> {
+        self.prepare_redisplay_turn(id).map(|(_, wait)| wait)
+    }
+
     /// Run this redisplay's Lisp before the host's next frame: the
     /// `pre-redisplay-function` in place, then the window change functions
     /// as turn ID, which a write of a buffer another turn holds parks as a
-    /// command's does. The frame's snapshot then runs none of it.
+    /// command's does. Return whether this turn owns the selected snapshot's
+    /// hooks (even if parked or deferring a parse), and any wait.
     ///
     /// # Errors
     /// As `run_turn`'s.
-    pub fn run_redisplay_turn(&mut self, id: TurnId) -> Result<Option<Wait>> {
-        if self.redisplay_inhibited()? { return Ok(None); }
+    pub fn prepare_redisplay_turn(&mut self, id: TurnId) -> Result<(bool, Option<Wait>)> {
+        if self.redisplay_inhibited()? { return Ok((false, None)); }
         self.run_undeferred_pre_redisplay()?;
-        self.display_state.hooks_ran_as_turn = true;
-        if self.window_change_unchanged()? { return Ok(None); }
+        if self.window_change_unchanged()? { return Ok((true, None)); }
         self.begin_turn()?;
         let outer = self.mutator.quit.busy_state();
         let outcome = self.run_parkable(id, "(and (fboundp 'romacs--run-window-change-functions)
@@ -132,7 +140,7 @@ impl Vm {
         // REENTRY(finish_request, collector): its value is not kept
         if wait.is_none() { self.finish_request(outcome)?; }
         self.window_change_seen_now()?;
-        Ok(wait)
+        Ok((true, wait))
     }
 
     /// Opt in (ON) to host commands that park at their waits
