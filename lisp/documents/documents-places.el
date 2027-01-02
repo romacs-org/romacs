@@ -60,7 +60,8 @@ Until the document is open its file names it, for its title is long to wait for.
     `(,(if place (format "%s, p. %d" name (car place)) name)
       (filename . ,buffer-file-name) ,@(when place `((page . ,(car place)) (top . ,(cdr place))))
       (pages . ,documents--pages)
-      (handler . documents-bookmark-jump))))
+      ;; `bookmark-make-record' appends defaults destructively. Give it a fresh tail.
+      ,(cons 'handler #'documents-bookmark-jump))))
 
 ;;;###autoload
 (defun documents-bookmark-jump (bookmark)
