@@ -307,6 +307,23 @@ has the same fields, with the author who wrote that version of the text."
         (documents-store-restore-note "target" deleted)
         (should (= 3 (length (documents-store-notes "target"))))))))
 
+(ert-deftest documents-notes-failed-commit-keeps-the-typed-note ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)) (kill-ring nil) reader)
+      (unwind-protect
+          (with-current-buffer buffer
+            (let ((target (documents-note-target 1)))
+              ;; A rollback-journal reader permits INSERT but prevents its commit.
+              (sqlite-execute (documents-store--database) "PRAGMA journal_mode=DELETE")
+              (setq reader (sqlite-open documents-database))
+              (sqlite-execute reader "BEGIN")
+              (sqlite-execute reader "SELECT * FROM notes")
+              (should-error (documents-keep-note target :note "uncommitted") :type 'user-error)
+              (should (equal "uncommitted" (car kill-ring)))
+              (should-not (documents-store-notes documents--identity))))
+        (when reader (sqlite-close reader))
+        (kill-buffer buffer)))))
+
 (ert-deftest documents-notes-chooser-follows-the-views-database ()
   (documents-tests--with-pdf file
     (let* ((original documents-database) (other (concat documents-database ".other"))
