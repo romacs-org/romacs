@@ -348,7 +348,7 @@ log runs exist, `gaps' when all runs are gaps, or nil otherwise."
     (session &key (live :auto) (journal :auto) upto no-logs-fn (whole-journal t) prefer-sqlite)
   "Select SESSION's history backend: `sqlite', `ring', `journal', or `transcript'.
 LIVE overrides `(romacs-agent--live-host-p session)' when not `:auto'.
-JOURNAL overrides `(romacs-agent-history-journal-file session)' when not `:auto'.
+JOURNAL overrides `romacs-agent-history-journal-file' when not `:auto'.
 UPTO is an optional cursor seq (negative for earlier transcript pages).
 NO-LOGS-FN, called lazily when checking transcript fallback, returns
 `empty', `gaps', or nil.  When WHOLE-JOURNAL is nil, a paged harness
