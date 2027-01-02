@@ -187,20 +187,24 @@ replace contents otherwise."
 
 (defun org-babel-find-file-noselect-refresh (file)
   "Visit FILE, refreshing only an unmodified buffer."
-  (or (org-output-refresh-visitor file) (find-file-noselect file 'nowarn)))
+  (unless (org-output-refresh-visitor file)
+    (find-file-noselect file 'nowarn))
+  ;; A visit hook can switch buffers before `find-file-noselect' returns.
+  (or (find-buffer-visiting file) (error "No buffer visiting %s after file hooks" file)))
 
 (defun org-babel--discard-tangle-buffer (buffer)
-  "Discard a BUFFER created for a tangle hook, including any unsaved changes."
-  (when (buffer-live-p buffer)
+  "Discard a BUFFER created for a tangle hook unless it is now on display."
+  (when (and (buffer-live-p buffer) (not (get-buffer-window buffer t)))
     (with-current-buffer buffer (set-buffer-modified-p nil))
     (kill-buffer buffer)))
 
 (defmacro org-babel-with-temp-filebuffer (file &rest body)
   "Run BODY on the disk contents of FILE, leaving unsaved edits alone."
   (declare (indent 1) (debug t))
-  (org-with-gensyms (path visitor literal buffer scratch)
-    `(let* ((,path ,file)
+  (org-with-gensyms (path visitor before literal buffer scratch)
+    `(let* ((,path (expand-file-name ,file))
             (,visitor (find-buffer-visiting ,path))
+            (,before (unless ,visitor (buffer-list)))
             (,literal (and ,visitor (buffer-local-value 'find-file-literally ,visitor)))
             (,buffer (if ,literal ,visitor (org-babel-find-file-noselect-refresh ,path)))
             (,scratch (and (or ,literal (buffer-modified-p ,buffer))
@@ -217,7 +221,9 @@ replace contents otherwise."
              ,@body)
          (when ,scratch (org-babel--discard-tangle-buffer ,scratch))
          (cond (,literal (org-output-refresh-visitor ,path))
-               ((not ,visitor) (org-babel--discard-tangle-buffer ,buffer)))))))
+               ((and ,before (not (memq ,buffer ,before))
+                     (eq ,buffer (find-buffer-visiting ,path)))
+                (org-babel--discard-tangle-buffer ,buffer)))))))
 
 (defun org-babel--run-tangle-hooks (files)
   "Run post-tangle hooks for FILES, including hooks local to their visitors."

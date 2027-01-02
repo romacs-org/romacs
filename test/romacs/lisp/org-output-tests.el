@@ -196,6 +196,31 @@
            (org-agenda-write (expand-file-name "view.org") t))))
       (should (string-match-p "TODO another" (org-output-tests-get "view.org"))))))
 
+(ert-deftest org-output-tangle-follows-the-target-when-a-visit-hook-switches-buffers ()
+  (org-output-tests-with
+    (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+    (org-output-tests-put "draft.txt" "old")
+    (let* ((draft (find-file-noselect "draft.txt"))
+           (target (expand-file-name "code.el"))
+           (org-babel-pre-tangle-hook nil)
+           (seen nil)
+           (org-babel-post-tangle-hook
+            (list (lambda () (setq seen (list buffer-file-name (buffer-string))))))
+           (find-file-hook
+            (list (lambda () (when (equal buffer-file-name target) (switch-to-buffer draft))))))
+      (unwind-protect
+          (save-window-excursion
+            (with-current-buffer draft (insert "draft "))
+            (org-babel-tangle)
+            (should (buffer-live-p draft))
+            (should (buffer-modified-p draft))
+            (should (equal "draft old" (with-current-buffer draft (buffer-string))))
+            (should (equal seen (list target "42\n")))
+            (should-not (find-buffer-visiting target)))
+        (when (buffer-live-p draft)
+          (with-current-buffer draft (set-buffer-modified-p nil))
+          (kill-buffer draft))))))
+
 (ert-deftest org-output-tangle-closes-its-own-modified-buffers-without-asking ()
   (org-output-tests-with
     (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
@@ -203,6 +228,7 @@
            (org-babel-pre-tangle-hook nil)
            (org-babel-post-tangle-hook (list edit))
            asked)
+      ;; SMELL(test-stub): Count interactive kill questions without waiting for input.
       (cl-letf (((symbol-function 'kill-buffer--possibly-save)
                  (lambda (buffer) (push (buffer-name buffer) asked) t)))
         (let ((noninteractive nil))
