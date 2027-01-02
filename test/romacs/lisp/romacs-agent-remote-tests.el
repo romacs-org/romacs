@@ -632,4 +632,75 @@ Both reach the relay's one socket, so their tokens are alike, not the same."
                 (should-not (romacs-agent-remote-dial source)))
             (when (process-live-p relay) (delete-process relay)))))))))
 
+(ert-deftest romacs-agent-remote-summary-direct-parity-and-lazy-mirror ()
+  "Remote summaries match mirror-derived summaries field-for-field without
+eagerly allocating a `romacs-agent' mirror on the board/summary path."
+  (romacs-agent-remote-tests--alone
+   (lambda ()
+     (let* ((client (romacs-agent-client--make :revision 1))
+            (source (romacs-agent-remote--make :name "far" :client client))
+            (other (romacs-agent-remote--make :name "ref" :client client))
+            (cases
+             (list
+              (romacs-agent-rpc-object
+               "id" "r-claude" "title" "Build feature" "cwd" "/work/app"
+               "project" "/work/app" "parent" "lead-1" "harness" "claude"
+               "provider" "claude-work" "model" "claude-opus-4-6" "effort" "high"
+               "state" "running" "key" "working" "pending" 0 "queued" 2
+               "activity" "Edit" "objective" "Ship W3B-1" "reply" "Working on it."
+               "turn_start" 100.5 "input_seq" 4 "done_seq" 3 "seen_seq" 3
+               "settled_seq" :null "failed" :false "last_time" 120.25
+               "cost" 0.42 "context_used" 12000 "context_window" 200000
+               "workers" :null "children" 0)
+              (romacs-agent-rpc-object
+               "id" "r-codex" "title" "Failed run" "cwd" "/work/api"
+               "project" "/work/api" "parent" :null "harness" "codex"
+               "provider" "codex" "model" "gpt-5" "effort" "medium"
+               "state" "idle" "key" "failed" "pending" 0 "queued" 0
+               "activity" :null "objective" :null "reply" "Exited with error"
+               "turn_start" :null "input_seq" 2 "done_seq" 2 "seen_seq" 1
+               "settled_seq" :null "failed" t "last_time" 99.0
+               "cost" 0.15 "context_used" 4000 "context_window" 128000
+               "workers" :null "children" 0)
+              (romacs-agent-rpc-object
+               "id" "r-agy" "title" "Ask user" "cwd" "/work/ui"
+               "project" "/work/ui" "parent" :null "harness" "agy"
+               "provider" "agy" "model" "gemini-3" "effort" :null
+               "state" "waiting-approval" "key" "question" "pending" 1 "queued" 0
+               "activity" :null "objective" "Confirm plan" "reply" :null
+               "turn_start" 50.0 "input_seq" 1 "done_seq" 0 "seen_seq" :null
+               "settled_seq" :null "failed" :false "last_time" 55.0
+               "cost" :null "context_used" :null "context_window" :null
+               "workers" :null "children" 0))))
+       (dolist (row cases)
+         (puthash (gethash "id" row) row (romacs-agent-client-rows client)))
+       ;; Listing all summaries must not allocate any mirror in SOURCE.
+       (let ((listed (romacs-agent-summary nil source)))
+         (should (= (length listed) 3))
+         (should (= (hash-table-count (romacs-agent-remote-sessions source)) 0)))
+       ;; Exact field-for-field parity with mirror-derived summary for each row.
+       (dolist (row cases)
+         (let* ((id (gethash "id" row))
+                (direct (romacs-agent-summary id source))
+                (mirror (romacs-agent-remote--mirror other row))
+                (via-mirror (romacs-agent-summary--of other mirror nil)))
+           (should (equal direct via-mirror))))
+       (should (= (hash-table-count (romacs-agent-remote-sessions source)) 0))
+       ;; Lazy mirror creation + pending approvals keep parity under both policies.
+       (let* ((row (nth 2 cases))
+              (id (gethash "id" row))
+              (mirror (romacs-agent-board-source-live source id))
+              (reqs (make-hash-table :test #'equal)))
+         (should (eq mirror (gethash id (romacs-agent-remote-sessions source))))
+         (puthash "h1" (romacs-agent-rpc-object "handle" "h1" "kind" "approval" "tool" "Bash") reqs)
+         (romacs-agent-remote--waits source id reqs)
+         (dolist (policy '(ask allow))
+           (let ((romacs-agent-approval-policy policy))
+             (let ((direct (romacs-agent-summary id source))
+                   (via-mirror (romacs-agent-summary--of source mirror nil)))
+               (should (equal direct via-mirror))
+               (should (= (romacs-agent-summary-waiting-count direct) 1))
+               (should (= (romacs-agent-summary-user-wait-count direct)
+                          (if (eq policy 'allow) 0 1)))))))))))
+
 ;;; romacs-agent-remote-tests.el ends here
