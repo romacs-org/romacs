@@ -13,7 +13,19 @@ impl Vm {
         let ty = self.intern(event.kind());
         let mut items = Vec::with_capacity(4);
         match event {
-            DocumentEvent::Ready { pages } => items.push((":pages", Value::expect_fixnum(*pages))),
+            DocumentEvent::Presented => {}
+            DocumentEvent::Staged { revision, pages, place, ticket } => {
+                if ticket.current() {
+                    items.push((":revision", Value::expect_fixnum(*revision)));
+                    items.push((":pages", Value::expect_fixnum(*pages)));
+                    items.push((":page", Value::expect_fixnum(place.page)));
+                    items.push((":top", self.allocate_float(f64::from(place.top))));
+                }
+            }
+            DocumentEvent::Ready { pages, edition } => {
+                items.push((":pages", Value::expect_fixnum(*pages)));
+                if let Some(handle) = edition { items.extend(Leaf::new(self).doc_edition(handle.clone())); }
+            }
             DocumentEvent::Failed { error, password } => {
                 items.push((":error", self.event_text(error)));
                 items.push((":password", Value::from_bool(*password)));

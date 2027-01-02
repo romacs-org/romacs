@@ -94,6 +94,10 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+fn private_engine(workers: usize) -> Engine {
+    Engine::with_cache(workers, Some(scratch("cache")))
+}
+
 fn fixture(name: &str) -> PathBuf {
     let path = scratch(name).join("fixture.pdf");
     std::fs::write(&path, pdf_bytes()).expect("write fixture");
@@ -101,7 +105,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn open(engine: &Engine, path: &Path) -> DocId {
-    engine.open(path, None).expect("open fixture").id
+    engine.lease(path, None).expect("open fixture").info().id
 }
 
 fn render_now(engine: &Engine, job: RenderJob) -> Result<Pixels, Error> {
@@ -125,10 +129,11 @@ fn job(doc: DocId, page: u32, width: u32, priority: Priority) -> RenderJob {
 fn open_reports_pages_and_reuses_the_id() {
     let engine = Engine::with_workers(2);
     let path = fixture("open");
-    let info = engine.open(&path, None).expect("open");
+    let held = engine.lease(&path, None).expect("open");
+    let info = held.info();
     assert_eq!(info.pages, 3);
     assert_eq!(info.title, None);
-    assert_eq!(engine.open(&path, None).expect("again").id, info.id);
+    assert_eq!(engine.lease(&path, None).expect("again").info().id, info.id);
 }
 
 #[test]
@@ -581,14 +586,15 @@ fn a_corrupt_or_missing_file_is_an_error() {
     let dir = scratch("corrupt");
     let garbage = dir.join("garbage.pdf");
     std::fs::write(&garbage, b"%PDF-1.4\nthis is not a document\x00\xff").expect("write");
-    assert!(engine.open(&garbage, None).is_err());
+    assert!(engine.lease(&garbage, None).is_err());
     let truncated = dir.join("truncated.pdf");
     std::fs::write(&truncated, &pdf_bytes()[..200]).expect("write");
-    if let Ok(info) = engine.open(&truncated, None) {
+    if let Ok(lease) = engine.lease(&truncated, None) {
+        let info = lease.info();
         let _ = engine.text(info.id, 1);
         let _ = render_now(&engine, job(info.id, 1, 50, Priority::Visible));
     }
-    assert!(engine.open(&dir.join("missing.pdf"), None).is_err());
+    assert!(engine.lease(&dir.join("missing.pdf"), None).is_err());
 }
 
 #[test]
@@ -602,10 +608,15 @@ fn an_encrypted_file_needs_its_password() {
         .set_user_password("secret")
         .set_owner_password("owner");
     pdf.save_with_options(locked.to_str().expect("utf-8"), options).expect("save");
-    let engine = Engine::with_workers(2);
-    assert_eq!(engine.open(&locked, None), Err(Error::NeedsPassword));
-    assert_eq!(engine.open(&locked, Some("wrong")), Err(Error::NeedsPassword));
-    let doc = engine.open(&locked, Some("secret")).expect("open").id;
+    let engine = private_engine(2);
+    assert_eq!(engine.lease(&locked, None).err(), Some(Error::NeedsPassword));
+    assert_eq!(engine.lease(&locked, Some("wrong")).err(), Some(Error::NeedsPassword));
+    let view = engine.view(&locked, Some("secret")).unwrap();
+    let (doc, copy) = (view.id(), view.file().to_path_buf());
+    drop(view);
+    assert!(matches!(engine.view(&locked, Some("wrong")), Err(Error::NeedsPassword)));
+    let again = engine.view(&locked, Some("secret")).unwrap();
+    assert_eq!((again.id(), again.file()), (doc, copy.as_path()));
     // Another worker opens its own handle with the same password.
     let texts: Vec<_> = (0..4).map(|_| engine.text(doc, 2)).collect();
     assert!(texts.iter().all(|text| text.as_ref().is_ok_and(|t| t.contains("Target"))));
@@ -619,7 +630,7 @@ struct Held {
 }
 
 fn held(name: &str) -> Held {
-    let engine = Engine::with_workers(1);
+    let engine = private_engine(1);
     let doc = open(&engine, &fixture(name));
     let (started, has_started) = channel();
     let (release, released): (Sender<()>, Receiver<()>) = channel();
@@ -713,7 +724,7 @@ fn churn(engine: &Engine, name: &str, count: usize) -> DocId {
 
 #[test]
 fn a_released_lease_stays_warm_until_many_others_follow_it() {
-    let engine = Engine::with_workers(2);
+    let engine = Engine::with_workers(1);
     let path = fixture("lease-warm");
     let first = engine.lease(&path, None).expect("lease").info().id;
     let again = engine.lease(&path, None).expect("lease again");
@@ -721,6 +732,7 @@ fn a_released_lease_stays_warm_until_many_others_follow_it() {
     assert_eq!(again.info().pages, 3);
     drop(again);
     let latest = churn(&engine, "lease-churn", 20);
+    engine.text(latest, 1).unwrap(); // the one worker reaps before it answers
     assert_eq!(engine.text(first, 1), Err(Error::NotOpen(first)));
     assert!(engine.text(latest, 1).expect("the latest stays open").contains("Hello"));
     let reopened = engine.lease(&path, None).expect("lease after eviction");
@@ -731,7 +743,8 @@ fn a_released_lease_stays_warm_until_many_others_follow_it() {
 fn a_held_lease_and_a_viewer_open_outlive_any_number_of_released_ones() {
     let engine = Engine::with_workers(2);
     let path = fixture("lease-viewed");
-    let viewed = engine.open(&path, None).expect("open").id;
+    let view = engine.lease(&path, None).expect("open");
+    let viewed = view.info().id;
     let held = engine.lease(&fixture("lease-held"), None).expect("lease");
     let asked = engine.lease(&path, None).expect("lease the viewed one");
     assert_eq!(asked.info().id, viewed);
@@ -739,17 +752,6 @@ fn a_held_lease_and_a_viewer_open_outlive_any_number_of_released_ones() {
     churn(&engine, "lease-pressure", 20);
     assert!(engine.text(viewed, 1).expect("viewed stays open").contains("Hello"));
     assert!(engine.text(held.info().id, 1).expect("held stays open").contains("Hello"));
-}
-
-#[test]
-fn a_file_rewritten_in_place_leases_afresh() {
-    let engine = Engine::with_workers(1);
-    let path = fixture("lease-rewritten");
-    let before = engine.lease(&path, None).expect("lease").info().id;
-    let mut bytes = pdf_bytes();
-    bytes.extend_from_slice(b"% rewritten\n");
-    std::fs::write(&path, bytes).expect("rewrite");
-    assert_ne!(engine.lease(&path, None).expect("lease again").info().id, before);
 }
 
 #[test]
@@ -771,3 +773,6 @@ fn search_pages_answers_each_page_and_a_cancel_withdraws_the_rest() {
     drain(&engine, doc);
     assert!(receiver.try_recv().is_err());
 }
+
+#[path = "engine/editions.rs"]
+mod editions;

@@ -38,7 +38,7 @@ jobs:
       - name: Check all targets and test the headless crates
         run: |
           crates=(-p romacs-allocator -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media
-                  -p romacs-keeper -p romacs-remote -p romacs-relay)
+                  -p romacs-keeper -p romacs-remote -p romacs-relay -p romacs-documents)
           cargo check --locked --all-targets "${crates[@]}" -p romacs-agent-log -p romacs-browser -p romacs-display-runtime -p romacs-vm -p romacs-mcp
           cargo test --locked "${crates[@]}"
           # The session index is sampled where no inotify watches it.

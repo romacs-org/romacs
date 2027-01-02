@@ -48,7 +48,7 @@ jobs:
           key: v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
           restore-keys: |
             v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
-      - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media -p romacs-relay -p romacs-keeper
+      - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media -p romacs-relay -p romacs-keeper -p romacs-documents
         env:
           ROMACS_DISPLAY_TOOLS: /usr/bin
       # The helper's own tests need a CEF: macos.yml runs them.

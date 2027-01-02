@@ -707,8 +707,9 @@ revision its struct layouts are held to."
                    for untrue = (romacs-lint--declaration function library arglist root)
                    when untrue collect (list line 'error untrue))
           (and base (romacs-lint--layout-changes (car (romacs-lint-read base)) forms))
+          (romacs-lint-modules-findings file forms root)
           (and (romacs-lint-modules-own-file-p file root)
-               (append (romacs-lint--undocumented-findings forms text) (romacs-lint-modules-findings file forms root)
+               (append (romacs-lint--undocumented-findings forms text)
                        (romacs-lint-own-findings forms text root file)))
           (unless (equal cookie "nil")
             (cl-loop for (line . form) in forms

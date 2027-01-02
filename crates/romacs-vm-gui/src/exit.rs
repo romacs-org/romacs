@@ -39,6 +39,7 @@ pub fn finish(end: &Exit) -> ! {
     if let Some(path) = std::env::var_os("ROMACS_FRAME_STATS") {
         let _ = std::fs::write(path, format!("{:#?}\n", romacs_display_runtime::frame_metrics_snapshot()));
     }
+    romacs_documents::Engine::global().shutdown();
     std::process::exit(end.status)
 }
 

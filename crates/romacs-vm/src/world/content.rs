@@ -195,6 +195,7 @@ fn object_kind(object: &Object) -> &'static str {
         Object::Frame(_) => "frame",
         Object::Terminal(_) => "terminal",
         Object::WindowConfiguration(_) => "window-configuration",
+        Object::DocumentEdition(_) => "document edition",
         Object::Sqlite(_) => "sqlite",
         Object::Treesit(_) => "treesit",
         Object::Process(_) => "process",

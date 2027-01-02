@@ -433,6 +433,25 @@ mod tests {
     use crate::{Value, Vm};
 
     #[test]
+    fn releasing_a_ready_event_cannot_close_a_displayed_edition() {
+        use romacs_display_protocol::document::EditionHandle;
+        use std::sync::Arc;
+        use crate::prim::Leaf;
+        let mut vm = Vm::new();
+        let surface = EditionHandle::new(7, "copy".into(), "digest".into(), true, ());
+        let fields = Leaf::new(&mut vm).doc_edition(surface.clone());
+        let value = fields.iter().find(|(key, _)| *key == ":edition").unwrap().1;
+        assert!(vm.no_foreign_resource().unwrap_err().contains("live document edition"));
+        assert!(vm.encode_frozen(value).is_err(), "an isolate cannot receive a live edition");
+        assert_eq!(Arc::strong_count(&surface), 2);
+        for _ in 0..2 {
+            assert!(Leaf::new(&mut vm).document_release(value).is_ok());
+            assert_eq!(Arc::strong_count(&surface), 1);
+        }
+        vm.no_foreign_resource().unwrap();
+    }
+
+    #[test]
     fn capturing_a_world_discards_the_warm_layout_reader() {
         use crate::properties::Key;
         use crate::store_val::store_key;

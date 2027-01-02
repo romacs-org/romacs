@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn sqlite_returning_does_not_report_rows_when_commit_fails() {
+    let (mut vm, _) = busy_vm();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("busy.sqlite");
+    eval(&mut vm, &format!(r#"(progn
+        (setq db (sqlite-open {file:?}) reader (sqlite-open {file:?}))
+        (sqlite-execute db "PRAGMA journal_mode=DELETE")
+        (sqlite-execute db "CREATE TABLE t(x)")
+        (sqlite-execute reader "BEGIN")
+        (sqlite-execute reader "SELECT * FROM t"))"#));
+    for name in ["sqlite-execute", "sqlite-select"] {
+        let call = prepare(&mut vm, name, r#"(list db "INSERT INTO t VALUES (1) RETURNING rowid")"#);
+        let result = invoke(&mut vm, call);
+        assert!(matches!(result, Err(Fault::Signal(..))), "{name} returned a rolled-back row");
+        assert_eq!(vm.eval_source(r#"(sqlite-select db "SELECT count(*) FROM t")"#).unwrap().display().unwrap(), "((0))");
+    }
+}
+
+#[test]
 fn sqlite_interrupts_a_long_statement() {
     let setup = "(setq db (sqlite-open))";
     let query = "\"WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<200000) SELECT count(*) FROM c\"";

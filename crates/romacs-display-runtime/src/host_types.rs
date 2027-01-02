@@ -12,3 +12,11 @@ pub enum FrontendKey {
     /// (`crate::app_quit`).
     Event(&'static str),
 }
+
+/// Carry an opened document across the display and VM queues.
+#[must_use]
+pub fn document_edition(edition: romacs_documents::edition::Edition) -> std::sync::Arc<romacs_display_protocol::document::EditionHandle> {
+    romacs_display_protocol::document::EditionHandle::new(
+        edition.id().0, edition.file().to_string_lossy().into_owned(), edition.identity().into(), edition.is_private(), edition,
+    )
+}

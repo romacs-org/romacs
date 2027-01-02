@@ -7,13 +7,16 @@
 //! ([`DocumentStore::draw`]). Both redraw what changed through
 //! [`DocumentGpuHost`]. Nothing here waits.
 
+mod staging;
+use staging::Presentation;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use romacs_display_protocol::px;
-use romacs_display_protocol::document::{DocumentChange, DocumentEvent, DocumentFit, DocumentMark, DocumentPlace, PageRect};
+use romacs_display_protocol::document::{DocumentChange, DocumentEvent, DocumentFit, DocumentMark, DocumentPlace, EditionHandle, PageRect};
 
 use super::layout::{self, Column};
 use super::{DocumentDraw, DocumentGpuHost, PageKey, PlacedPage, Tint};
@@ -55,6 +58,8 @@ pub trait Pending: Send {
 /// engine threads; `link_at` and `select` may wait, and are made off the
 /// render thread.
 pub trait PageSource: Send + Sync {
+    /// The engine's edition, when backed by a document.
+    fn edition(&self) -> Option<Arc<EditionHandle>> { None }
     fn render(&self, key: PageKey, ahead: bool, done: Box<dyn FnOnce(Result<Picture, String>) + Send>) -> Box<dyn Pending>;
     fn link_at(&self, page: u32, x: f32, y: f32) -> Option<DocumentEvent>;
     /// Extract the selected text and highlight rectangles between `from` and `to`.
@@ -87,6 +92,23 @@ pub enum Message {
     Sizes(u32, Result<Vec<(f32, f32)>, String>),
     Picture(u32, PageKey, Result<Picture, String>),
     Event(u32, DocumentEvent),
+}
+
+/// Workers publish their answer before waking the render loop.
+#[derive(Clone)]
+pub struct DocumentSender {
+    channel: Sender<Message>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl DocumentSender {
+    /// # Errors
+    /// Returns the answer if the store has gone away.
+    pub fn send(&self, message: Message) -> Result<(), std::sync::mpsc::SendError<Message>> {
+        self.channel.send(message)?;
+        (self.wake)();
+        Ok(())
+    }
 }
 
 /// Where a view's page sizes come from.
@@ -131,6 +153,8 @@ impl Glide {
     }
 }
 
+// SMELL(wide-struct): Presentation groups the draw ticket and its viewport.
+// An open can fail before Stage arrives, so retargeting must preserve failed.
 struct Doc {
     source: Option<Arc<dyn PageSource>>,
     sizes: Vec<(f32, f32)>,
@@ -161,13 +185,14 @@ struct Doc {
     sized: bool,
     dirty: bool,
     failed: bool,
+    presentation: Presentation,
 }
 
 /// Every document view of the render thread.
 pub struct DocumentStore {
     docs: HashMap<u32, Doc>,
     events: Vec<(u32, DocumentEvent)>,
-    sender: Sender<Message>,
+    sender: DocumentSender,
     receiver: Receiver<Message>,
     scale: f32,
     /// Answers asked of engine threads and not yet taken.
@@ -176,7 +201,8 @@ pub struct DocumentStore {
 
 impl Default for DocumentStore {
     fn default() -> Self {
-        let (sender, receiver) = channel();
+        let (channel, receiver) = channel();
+        let sender = DocumentSender { channel, wake: Arc::new(|| {}) };
         Self { docs: HashMap::new(), events: Vec::new(), sender, receiver, scale: 1.0, answers: Arc::default() }
     }
 }
@@ -186,7 +212,7 @@ impl Doc {
         Self {
             source: None, sizes: Vec::new(), sizes_from: Sizes::Estimated, logical, fit: DocumentFit::Width, column: layout::column(&[], 1.0, px::of(logical.0)),
             top: 0.0, target: 0.0, glide: None, moved: None, invert: false, background: [0.5, 0.5, 0.5], marks: Vec::new(), selection: None,
-            drag: None, asked: HashMap::new(), held: Vec::new(), goal: None, answer: Some(0), told: None, sized: false, dirty: true, failed: false,
+            drag: None, asked: HashMap::new(), held: Vec::new(), goal: None, answer: Some(0), told: None, sized: false, dirty: true, failed: false, presentation: Presentation::Live,
         }
     }
 
@@ -265,7 +291,7 @@ impl Doc {
         self.jump(at);
     }
 
-    fn ask_sizes(&mut self, id: u32, sender: &Sender<Message>) {
+    fn ask_sizes(&mut self, id: u32, sender: &DocumentSender) {
         if self.sizes_from != Sizes::Estimated {
             return;
         }
@@ -285,9 +311,14 @@ impl Doc {
 }
 
 impl DocumentStore {
+    /// Install the event loop's wake before handing out any senders.
+    pub fn wake_with(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.sender.wake = Arc::new(wake);
+    }
+
     /// A sender for engine threads, and a store to receive through it.
     #[must_use]
-    pub fn sender(&self) -> Sender<Message> {
+    pub fn sender(&self) -> DocumentSender {
         self.sender.clone()
     }
 
@@ -339,6 +370,7 @@ impl DocumentStore {
         if scale > 0.0 && (scale - self.scale).abs() > f32::EPSILON {
             self.scale = scale;
             for doc in self.docs.values_mut() {
+                doc.presentation.invalidate();
                 doc.sized = false;
                 doc.dirty = true;
             }
@@ -350,15 +382,29 @@ impl DocumentStore {
     /// pixels go to the renderer up when they come.
     pub fn renderer_lost(&mut self) {
         for doc in self.docs.values_mut() {
+            doc.presentation.invalidate();
             doc.held.clear();
             doc.sized = false;
             doc.dirty = true;
         }
     }
 
-    pub fn update(&mut self, id: u32, change: DocumentChange) {
-        let Some(doc) = self.docs.get_mut(&id) else { return };
+    /// Return the superseded view to free immediately if it never reached
+    /// the screen. Ordinary surface retirement waits for a frame, which
+    /// may never come while the window is minimized.
+    pub fn update(&mut self, id: u32, change: DocumentChange) -> Option<u32> {
+        let doc = self.docs.get_mut(&id)?;
         match change {
+            DocumentChange::Stage { source, revision } => {
+                doc.presentation.invalidate();
+                doc.presentation = Presentation::Following { source, revision, target: None, ticket: None };
+                doc.dirty = true;
+            }
+            DocumentChange::Publish => {
+                let Presentation::Following { source, .. } = doc.presentation else { return None };
+                doc.presentation = Presentation::Publishing;
+                return matches!(self.docs.get(&source)?.presentation, Presentation::Publishing).then_some(source);
+            }
             DocumentChange::Scroll { lines, pages } => doc.scroll_by(lines * LINE + pages * (doc.surface().1 - 2.0 * LINE)),
             DocumentChange::Goto { page, y, center, sequence } => {
                 doc.answer = Some(sequence);
@@ -377,11 +423,17 @@ impl DocumentStore {
             DocumentChange::Background(color) => { doc.background = color; doc.dirty = true; }
             DocumentChange::Unselect => { doc.selection = None; doc.drag = None; doc.dirty = true; }
         }
+        None
     }
 
     pub fn free(&mut self, id: u32, host: Option<&mut dyn DocumentGpuHost>) {
         if let Some(doc) = self.docs.remove(&id) {
             doc.asked.values().for_each(|pending| pending.cancel());
+            if self.docs.is_empty() {
+                // An empty store is never serviced. Drop queued replies and
+                // disconnect outstanding workers before their openings arrive.
+                (self.sender.channel, self.receiver) = channel();
+            }
         }
         if let Some(host) = host {
             host.document_free(id);
@@ -394,6 +446,7 @@ impl DocumentStore {
         if let Some(doc) = self.docs.get_mut(&id) {
             doc.scroll_by(pixels);
             doc.jump(doc.target);
+            self.follow_views();
         }
     }
 
@@ -465,10 +518,17 @@ impl DocumentStore {
     /// Redraw the views that changed, of those WANTED, and tell the place of
     /// each that stands still.
     fn redraw(&mut self, wanted: impl Fn(u32, &Doc) -> bool, host: &mut dyn DocumentGpuHost) {
+        self.follow_views();
         for (&id, doc) in &mut self.docs {
-            if !doc.dirty || !wanted(id, doc) { continue; }
-            redraw(id, doc, self.scale, &self.sender, host);
-            if doc.glide.is_none() {
+            if doc.failed || !doc.dirty || !wanted(id, doc) { continue; }
+            match redraw(id, doc, self.scale, &self.sender, host) {
+                Err(error) => doc.failure(id, error, &mut self.events),
+                Ok(true) => {
+                    if let Some(event) = doc.staged() { self.events.push((id, event)); }
+                }
+                Ok(false) => {}
+            }
+            if doc.glide.is_none() && !doc.presentation.staging() {
                 tell_place(id, doc, &mut self.events);
             }
         }
@@ -488,14 +548,19 @@ impl DocumentStore {
     fn opened(&mut self, id: u32, opened: Opened) {
         let Some(doc) = self.docs.get_mut(&id) else { return };
         match opened {
+            Ok(Opening { pages: 0, .. }) => {
+                doc.failed = true;
+                self.events.push((id, DocumentEvent::Failed { error: "Document has no pages".into(), password: false }));
+            }
             Ok(Opening { source, pages, first_page }) => {
+                let edition = source.edition();
                 doc.source = Some(source);
                 doc.sizes = vec![first_page; pages as usize];
                 doc.relayout();
                 if let Some((page, y, center)) = doc.goal {
                     doc.goto(page, y, center);
                 }
-                self.events.push((id, DocumentEvent::Ready { pages }));
+                self.events.push((id, DocumentEvent::Ready { pages, edition }));
             }
             Err((error, password)) => {
                 doc.failed = true;
@@ -523,7 +588,14 @@ impl DocumentStore {
                 doc.dirty |= shown;
             }
             Err(error) => {
-                tracing::warn!("document {id} page {}: {error}", key.page);
+                if shown && key == wanted_key(doc, key.page as usize - 1, scale) {
+                    if doc.presentation.staging() {
+                        doc.failure(id, format!("page {}: {error}", key.page), &mut self.events);
+                    } else {
+                        // The live view can recover a cleared private cache.
+                        self.events.push((id, DocumentEvent::Failed { error, password: false }));
+                    }
+                }
                 if shown {
                     doc.ask_sizes(id, &self.sender);
                 }
@@ -538,14 +610,19 @@ impl DocumentStore {
     fn sized(&mut self, id: u32, sizes: Result<Vec<(f32, f32)>, String>) {
         let Some(doc) = self.docs.get_mut(&id) else { return };
         doc.sizes_from = Sizes::Settled;
+        if let Presentation::Following { target, .. } = &mut doc.presentation {
+            *target = None;
+            doc.dirty = true;
+        }
         let goal = doc.goal.take();
         match sizes {
             Ok(sizes) if !sizes.is_empty() && sizes != doc.sizes => {
                 doc.sizes = sizes;
                 doc.relayout();
             }
+            Ok(sizes) if sizes.is_empty() => doc.failure(id, "Empty page layout".into(), &mut self.events),
             Ok(_) => {}
-            Err(error) => return tracing::warn!("document {id} page sizes: {error}"),
+            Err(error) => return doc.failure(id, format!("page sizes: {error}"), &mut self.events),
         }
         if let Some((page, y, center)) = goal {
             doc.goto(page, y, center);
@@ -597,22 +674,27 @@ fn ensure_target(id: u32, doc: &mut Doc, scale: f32, host: &mut dyn DocumentGpuH
 
 /// Redraw DOC's surface: its target, the pages it shows (or their nearest
 /// pictures meanwhile), and ask for what is missing.
-fn redraw(id: u32, doc: &mut Doc, scale: f32, sender: &Sender<Message>, host: &mut dyn DocumentGpuHost) {
+fn redraw(id: u32, doc: &mut Doc, scale: f32, sender: &DocumentSender, host: &mut dyn DocumentGpuHost) -> Result<bool, String> {
     doc.dirty = false;
-    if let Err(error) = ensure_target(id, doc, scale, host) {
-        return tracing::warn!("document {id}: {error}");
+    if doc.presentation.staging() {
+        doc.ask_sizes(id, sender);
+        if doc.sizes_from != Sizes::Settled || matches!(doc.presentation, Presentation::Following { target: None, .. }) {
+            return Ok(false);
+        }
     }
+    ensure_target(id, doc, scale, host)?;
     let shown = doc.column.visible(doc.top, doc.top + doc.surface().1);
     ask(id, doc, &shown, scale, sender);
     forget(id, doc, &shown, scale, host);
+    if doc.presentation.staging() && (shown.is_empty() || !shown.clone().all(|i| doc.held.contains(&wanted_key(doc, i, scale)))) {
+        return Ok(false);
+    }
     let draw = drawing(doc, &shown, scale);
     let result = host.document_draw(id, &draw);
     if !draw.pages.is_empty() {
         doc.ask_sizes(id, sender);
     }
-    if let Err(error) = result {
-        tracing::warn!("document {id}: {error}");
-    }
+    result.map(|()| doc.presentation.staging())
 }
 
 /// The pages to keep ready: those shown, and the next two and one before.
@@ -620,7 +702,7 @@ fn wanted(doc: &Doc, shown: &std::ops::Range<usize>) -> std::ops::Range<usize> {
     shown.start.saturating_sub(1)..(shown.end + 2).min(doc.sizes.len())
 }
 
-fn ask(id: u32, doc: &mut Doc, shown: &std::ops::Range<usize>, scale: f32, sender: &Sender<Message>) {
+fn ask(id: u32, doc: &mut Doc, shown: &std::ops::Range<usize>, scale: f32, sender: &DocumentSender) {
     let Some(source) = doc.source.clone() else { return };
     let keys: Vec<(PageKey, bool)> = wanted(doc, shown).map(|i| (wanted_key(doc, i, scale), !shown.contains(&i))).collect();
     doc.asked.retain(|key, pending| {

@@ -65,13 +65,14 @@ pub fn run_emacs(args: Vec<String>, quick: bool, store: Option<PathBuf>, preload
         vm.set_batch_input(romacs_vm::BatchInput::stdin());
         // Pages for agents and tests, headless; the helper starts at the
         // first page. The session ends by `exit', which drops nothing, so
-        // its hook ends the helper.
+        // its hook ends the helper and the private copies of documents.
         let browser = romacs_vm_gui::browser_service::Service::new(std::sync::Arc::new(|| {}));
         let browser_end = browser.shutdown_handle();
         vm.set_browser_host(Some(Box::new(browser)));
         vm.set_session_host(Some(Box::new(move |code| {
             use std::io::Write;
             browser_end.run();
+            romacs_documents::Engine::global().shutdown();
             let _ = std::io::stdout().flush();
             let _ = std::io::stderr().flush();
             std::process::exit(code)

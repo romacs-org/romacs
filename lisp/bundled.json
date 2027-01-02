@@ -81,6 +81,7 @@
   ],
   "autoloads": "lisp/session/romacs-bundled-autoloads.el",
   "runtime": [
+    "lisp/documents/documents-lifecycle.el",
     "lisp/documents/documents-notes.el",
     "lisp/documents/documents-places.el",
     "lisp/documents/documents-search.el",

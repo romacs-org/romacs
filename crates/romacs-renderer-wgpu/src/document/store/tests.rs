@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 #[derive(Default)]
 struct Host {
+    fail: Option<u32>,
     /// The views with a target: as the renderer's, no other takes a page or
     /// a draw.
     targets: std::collections::HashSet<u32>,
@@ -33,6 +34,7 @@ impl DocumentGpuHost for Host {
     }
     fn document_draw(&mut self, id: u32, draw: &DocumentDraw) -> Result<(), String> {
         self.has_target(id)?;
+        if self.fail == Some(id) { return Err("draw refused".into()); }
         self.draws.push(draw.clone());
         Ok(())
     }
@@ -148,6 +150,20 @@ fn opened(pages: usize) -> (DocumentStore, Arc<Source>, Host, Instant) {
 }
 
 #[test]
+fn document_replies_wake_the_render_loop_without_a_poll() {
+    let mut store = DocumentStore::default();
+    let (wake, notifications) = channel();
+    store.wake_with(move || wake.send(()).unwrap());
+    store.create(1, (600, 800));
+    let sender = store.sender();
+    sender.send(Message::Opened(1, Ok(opening(source(1), 1)))).unwrap();
+    notifications.try_recv().expect("opened");
+    store.serve(Instant::now(), &mut Host::default());
+    notifications.try_recv().expect("first picture");
+    assert!(matches!(store.receiver.try_recv(), Ok(Message::Picture(1, _, Ok(_)))));
+}
+
+#[test]
 fn clamped_scroll_does_not_claim_a_later_layout() {
     for (page, lines) in [(1, -1.0), (10, 1.0)] {
         for layout in [DocumentChange::Zoom(1.1), DocumentChange::Resize { width: 660, height: 800 }] {
@@ -206,7 +222,7 @@ fn an_unchanged_jump_still_answers_the_latest_request() {
 fn opening_tells_lisp_and_draws_the_first_page() {
     let (mut store, source, host, _) = opened(10);
     let events = store.take_events();
-    assert!(events.contains(&(1, DocumentEvent::Ready { pages: 10 })));
+    assert!(events.contains(&(1, DocumentEvent::Ready { pages: 10, edition: None })));
     assert!(matches!(events.last(), Some((1, DocumentEvent::Moved(place))) if place.page == 1));
     let draw = host.draws.last().unwrap();
     assert_eq!(draw.pages[0].key.page, 1);
@@ -232,7 +248,7 @@ fn until_sized(store: &mut DocumentStore, host: &mut Host, now: Instant) {
 fn the_first_page_is_asked_for_before_every_page_size() {
     let (mut store, source, mut host, now) = opened_uneven(&[2]);
     store.tick(now, &mut host);
-    assert!(store.take_events().contains(&(1, DocumentEvent::Ready { pages: 10 })), "ready at once, sizes unread");
+    assert!(store.take_events().contains(&(1, DocumentEvent::Ready { pages: 10, edition: None })), "ready at once, sizes unread");
     assert_eq!(source.calls.lock().unwrap().first().map(String::as_str), Some("render 1"));
     assert!(!source.calls.lock().unwrap().iter().any(|call| call == "sizes"), "no sizes before a page is shown");
     until_sized(&mut store, &mut host, now);
@@ -545,6 +561,26 @@ fn a_view_draws_again_on_the_renderer_after_a_loss() {
 }
 
 #[test]
+fn the_last_view_releases_queued_and_late_openings_without_another_frame() {
+    let mut store = DocumentStore::default();
+    for late in [true, false] {
+        store.create(1, (600, 800));
+        let sender = store.sender();
+        let book = source(1);
+        let weak = Arc::downgrade(&book);
+        let reply = Message::Opened(1, Ok(opening(book, 1)));
+        if late {
+            store.free(1, None);
+            let _ = sender.send(reply);
+        } else {
+            sender.send(reply).unwrap();
+            store.free(1, None);
+        }
+        assert!(weak.upgrade().is_none(), "opening still held, late={late}");
+    }
+}
+
+#[test]
 fn free_cancels_and_releases_the_target() {
     let (mut store, _, mut host, _) = opened(3);
     store.free(1, Some(&mut host));
@@ -636,4 +672,103 @@ fn showing_an_already_uploaded_page_starts_the_size_scan() {
     store.tick(now, &mut host);
     assert_eq!(host.draws.last().unwrap().pages[0].key.page, 2);
     assert_eq!(store.docs[&1].sizes_from, Sizes::Asked);
+}
+
+fn staged_pair(hold: Option<u32>) -> (DocumentStore, Arc<Source>, Host, Instant) {
+    let (mut store, _, mut host, now) = opened(10);
+    until_sized(&mut store, &mut host, now);
+    let next = Arc::new(Source { hold, pages: 10, ..Source::default() });
+    store.create(2, (600, 800));
+    store.update(2, DocumentChange::Stage { source: 1, revision: 1 });
+    store.opened(2, Ok(opening(next.clone(), 10)));
+    store.sized(2, Ok(vec![(576.0, 776.0); 10]));
+    store.take_events();
+    store.tick(now, &mut host);
+    (store, next, host, now)
+}
+
+#[test]
+fn staging_requires_every_visible_page_at_the_resized_width() {
+    let (mut store, next, mut host, now) = staged_pair(Some(2));
+    store.update(1, DocumentChange::Resize { width: 424, height: 800 });
+    store.update(2, DocumentChange::Stage { source: 1, revision: 2 });
+    store.tick(now, &mut host);
+    store.tick(now, &mut host);
+    assert!(!store.take_events().iter().any(|(_, e)| matches!(e, DocumentEvent::Staged { .. })));
+    for finish in next.held.lock().unwrap().drain(..) { finish(); }
+    store.tick(now, &mut host);
+    let events = store.take_events();
+    let [(2, DocumentEvent::Staged { revision: 2, ticket, .. })] = &events[..] else { panic!("{events:?}") };
+    assert!(ticket.current());
+    let pages = &host.draws.last().unwrap().pages;
+    assert_eq!(pages.len(), 2);
+    assert!(pages.iter().all(|p| p.key.width == 400));
+    store.wheel(1, 120.0);
+    assert!(!ticket.current());
+    store.tick(now, &mut host);
+    assert_eq!(store.docs[&1].top.to_bits(), store.docs[&2].top.to_bits());
+}
+
+#[test]
+fn a_failed_staged_draw_never_publishes_or_frees_the_live_view() {
+    let (mut store, _, mut host, now) = staged_pair(None);
+    host.fail = Some(2);
+    store.tick(now, &mut host);
+    assert!(matches!(store.take_events().as_slice(),
+        [(2, DocumentEvent::Failed { error, .. })] if error == "draw refused"));
+    store.free(2, Some(&mut host));
+    assert!(host.targets.contains(&1));
+    assert!(!host.targets.contains(&2));
+}
+
+#[test]
+fn an_unrenderable_visible_page_aborts_only_its_candidate() {
+    let (mut store, next, mut host, now) = staged_pair(Some(1));
+    let key = next.asked.lock().unwrap().iter().find(|(k, _)| k.page == 1).unwrap().0;
+    store.pictured(2, key, Err("bad page".into()), &mut host);
+    store.tick(now, &mut host);
+    assert!(matches!(store.take_events().as_slice(),
+        [(2, DocumentEvent::Failed { error, .. })] if error.contains("bad page")));
+    assert!(store.docs[&2].failed);
+    assert!(host.targets.contains(&1));
+}
+
+#[test]
+fn a_new_scale_or_lost_renderer_needs_a_new_draw_before_presentation() {
+    let (mut store, _, mut host, now) = staged_pair(None);
+    for change in 0..3 {
+        store.tick(now, &mut host);
+        store.tick(now, &mut host);
+        let events = store.take_events();
+        let ticket = events.iter().find_map(|(_, event)| match event {
+            DocumentEvent::Staged { ticket, .. } => Some(ticket),
+            _ => None,
+        }).unwrap();
+        assert!(ticket.current());
+        match change {
+            0 => store.set_scale(1.5),
+            1 => store.renderer_lost(),
+            _ => break,
+        }
+        assert!(!ticket.current());
+    }
+    store.update(2, DocumentChange::Publish);
+    store.presented(|id| id == 1);
+    assert!(store.take_events().is_empty());
+    store.presented(|id| id == 2);
+    assert!(matches!(store.take_events().as_slice(), [(2, DocumentEvent::Presented)]));
+}
+
+#[test]
+fn publication_retires_only_an_unpresented_predecessor() {
+    let (mut store, _, mut host, now) = staged_pair(None);
+    store.tick(now, &mut host);
+    assert_eq!(store.update(2, DocumentChange::Publish), None);
+    store.create(3, (600, 800));
+    store.update(3, DocumentChange::Stage { source: 2, revision: 1 });
+    store.opened(3, Ok(opening(Arc::new(Source { pages: 10, ..Source::default() }), 10)));
+    store.sized(3, Ok(vec![(576.0, 776.0); 10]));
+    store.tick(now, &mut host);
+    store.tick(now, &mut host);
+    assert_eq!(store.update(3, DocumentChange::Publish), Some(2));
 }

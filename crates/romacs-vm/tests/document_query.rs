@@ -4,7 +4,7 @@
 //! `document-error`, and outside a turn the same wait is made in place.
 //! The engine is a gated stand-in, the process's one document host.
 use romacs_core::{Step, TurnId, Wait, Woke};
-use romacs_display_protocol::document::{DocumentAnswer, DocumentQuery};
+use romacs_display_protocol::document::{DocumentAnswer, DocumentQuery, EditionHandle};
 use romacs_vm::{DocumentHost, DocumentHostError, Vm};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -28,7 +28,10 @@ struct Seen {
 }
 
 impl DocumentHost for Gated {
-    fn query(&self, path: &str, _: Option<&str>, _: DocumentQuery, cancelled: &dyn Fn() -> bool) -> Result<DocumentAnswer, DocumentHostError> {
+    fn query(&self, path: &str, _: Option<&str>, query: DocumentQuery, cancelled: &dyn Fn() -> bool) -> Result<DocumentAnswer, DocumentHostError> {
+        if query == DocumentQuery::Snapshot {
+            return Ok(DocumentAnswer::Edition(EditionHandle::new(42, path.into(), "digest".into(), true, ())));
+        }
         if path == "fail" { return Err(DocumentHostError::Failed("Broken document".into())); }
         if let Some(name) = path.strip_prefix("gate:") {
             let mut seen = self.state.lock().unwrap();
@@ -121,6 +124,18 @@ fn host_wait(step: &Step) -> Woke {
         if polled.iter().any(|&r| r != 0) || std::time::Instant::now() > end { return Woke::Polled(polled); }
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+#[test]
+fn releasing_a_snapshot_bypasses_the_worker_queue() {
+    let _serial = serial();
+    let mut vm = vm();
+    let result = text(&mut vm, r#"(progn (setq hold (plist-get (romacs-document-query "snapshot" nil '(snapshot)) :edition))
+        (type-of hold))"#);
+    assert_eq!(result, "document-edition");
+    let step = vm.run_turn(TurnId(17), "(progn (romacs-document-release hold) (romacs-document-release hold))").unwrap();
+    assert!(!matches!(step, Step::Waiting(_)), "release must not park");
+    assert_eq!(text(&mut vm, "(condition-case nil (romacs-document-query hold nil '(info)) (document-error 'stale))"), "stale");
 }
 
 #[test]

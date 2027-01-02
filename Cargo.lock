@@ -3361,6 +3361,9 @@ name = "romacs-documents"
 version = "0.4.0"
 dependencies = [
  "mupdf",
+ "rustix",
+ "sha2",
+ "tempfile",
  "unicode-segmentation",
 ]
 

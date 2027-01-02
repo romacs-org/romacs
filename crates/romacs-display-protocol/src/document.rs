@@ -30,6 +30,10 @@ pub struct DocumentMark {
 /// What Lisp asks of a live document view.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentChange {
+    /// Follow SOURCE offscreen until all visible pixels are ready.
+    Stage { source: u32, revision: u32 },
+    /// The evaluator published this view. Report its first presentation.
+    Publish,
     /// Scroll by `lines` lines plus `pages` surface heights (negative up),
     /// animated.
     Scroll { lines: f32, pages: f32 },
@@ -62,11 +66,64 @@ pub struct DocumentPlace {
     pub goto: Option<u32>,
 }
 
+/// A queued event can be overtaken by a native wheel or scale change.
+#[derive(Debug, Clone, Default)]
+pub struct DrawTicket(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl PartialEq for DrawTicket {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl DrawTicket {
+    pub fn invalidate(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    #[must_use]
+    pub fn current(&self) -> bool {
+        !self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+/// The engine's hold on exactly the bytes it opened. Each ready event,
+/// question and surface owns a reference independently. The display
+/// protocol knows the metadata, but never needs to link the PDF engine.
+pub struct EditionHandle {
+    pub doc: u64,
+    pub file: String,
+    pub identity: String,
+    pub private: bool,
+    _owner: Box<dyn Send + Sync>,
+}
+
+impl EditionHandle {
+    pub fn new(doc: u64, file: String, identity: String, private: bool, owner: impl Send + Sync + 'static) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self { doc, file, identity, private, _owner: Box::new(owner) })
+    }
+}
+
+impl std::fmt::Debug for EditionHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Edition").field(&self.doc).finish()
+    }
+}
+
+impl PartialEq for EditionHandle {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
 /// What the render thread reports about one document view.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentEvent {
-    /// Open: its page count.
-    Ready { pages: u32 },
+    /// The entire settled viewport was drawn at this revision.
+    Staged { revision: u32, pages: u32, place: DocumentPlace, ticket: DrawTicket },
+    Presented,
+    /// Page count and the edition actually supplying the pages.
+    Ready { pages: u32, edition: Option<std::sync::Arc<EditionHandle>> },
     /// Could not be opened. Terminal. `password` when it needs one.
     Failed { error: String, password: bool },
     /// The view moved or answered a jump, even one to the same place.
@@ -82,6 +139,8 @@ impl DocumentEvent {
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Staged { .. } => "staged",
+            Self::Presented => "presented",
             Self::Ready { .. } => "ready",
             Self::Failed { .. } => "failed",
             Self::Moved(_) => "moved",
@@ -95,6 +154,12 @@ impl DocumentEvent {
 /// showing it (text for agents, the outline, search).
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentQuery {
+    /// Capture a stable private PDF on a worker.
+    Snapshot,
+    /// Open with the same clone-or-public policy as a surface.
+    Edition,
+    /// Ask about an existing edition, retaining it while the answer runs.
+    Of(std::sync::Arc<EditionHandle>, Box<Self>),
     /// Its page count and title.
     Info,
     /// Every page's label, in order.
@@ -127,6 +192,7 @@ pub enum LinkTarget {
 /// The engine's answer to a [`DocumentQuery`], in the same order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentAnswer {
+    Edition(std::sync::Arc<EditionHandle>),
     Info { pages: u32, title: Option<String> },
     Labels(Vec<Option<String>>),
     /// (LEVEL TITLE PAGE) each.
