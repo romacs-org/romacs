@@ -147,7 +147,7 @@ for nil and for a name Romacs Icons lacks."
   '((modified "nf-md-content_save_edit" "●" "*") (saved "nf-md-content_save_outline" "○" "-")
     (read-only "nf-md-lock" "⊘" "%") (remote "nf-md-earth" "⊕" "@" romacs-icons-cyan)
     (narrow "nf-md-unfold_less_horizontal" "⧖" "N") (branch "nf-oct-git_branch" "⎇" "~" romacs-icons-blue)
-    (copy "nf-md-content_copy" "⧉" "+" romacs-icons-dim)
+    (copy "nf-md-content_copy" "⧉" "+" romacs-icons-dim) (attachment "nf-oct-paperclip" "▫" "@")
     (tag "nf-md-tag_outline" "⌗" "#" romacs-icons-magenta) (commit "nf-oct-git_commit" "●" "o" romacs-icons-green) (error "nf-md-alert_circle_outline" "✖" "!")
     (warning "nf-md-alert_outline" "⚠" "!" romacs-icons-yellow) (note "nf-md-information_outline" "ⓘ" "i")
     (check "nf-md-check_circle_outline" "✔" "+") (lsp "nf-oct-rocket" "⇄" "L" romacs-icons-cyan)
@@ -191,7 +191,7 @@ for nil and for a name Romacs Icons lacks."
     (agent-skill "nf-oct-book" "§" "S") (agent-edit "nf-oct-pencil" "✎" "e")
     (agent-fetch "nf-oct-link_external" "↗" "^")
     (agent-web "nf-oct-globe" "◍" "w") (agent-plan "nf-md-clipboard_check_outline" "☐" "P")
-    (agent-image "nf-oct-image" "▣" "i") (agent-attachment "nf-oct-paperclip" "▫" "@")
+    (agent-image "nf-oct-image" "▣" "i")
     (agent-queued "nf-oct-inbox" "⋯" "q")
     (agent-you "nf-md-rhombus" "◆" "!")
     (agent-watching "nf-oct-eye" "⊙" "&")
@@ -313,7 +313,8 @@ FACE its hue (`romacs-icons-for-role').  A role left out has its default
                          (append roles romacs-icons-default-roles))))
          (run-hooks 'romacs-icons-refresh-hook)))
 
-(defconst romacs-icons--old-names '((vc-branch . branch) (agent-search . search) (agent-warning . warning))
+(defconst romacs-icons--old-names '((vc-branch . branch) (agent-search . search) (agent-warning . warning)
+                                    (agent-attachment . attachment))
   "Roles that became one with another: (OLD . NEW), for who still asks for OLD.")
 
 (defun romacs-icons--role (name)
@@ -335,7 +336,8 @@ or nil where it has none here."
 (defun romacs-icons-shipped-text (name)
   "As `romacs-icon-text', but as Romacs has NAME, whatever the user made of
 it: for a sign that has to show something."
-  (when-let* ((entry (assq name romacs-icons-default-roles)))
+  (when-let* ((entry (or (assq name romacs-icons-default-roles)
+                         (assq (cdr (assq name romacs-icons--old-names)) romacs-icons-default-roles))))
     (romacs-icons--text `(,name ,(romacs-icons--codepoint (nth 1 entry)) ,@(nthcdr 2 entry)))))
 
 (defun romacs-icon (name &optional face)

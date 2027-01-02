@@ -11,7 +11,6 @@
 (require 'romacs-truncate)
 (require 'romacs-ui-card)
 (require 'seq)
-(require 'romacs-agent-glyphs)
 (require 'romacs-popup)
 (require 'romacs-icons-roles)
 (require 'romacs-key-hint)
@@ -44,6 +43,10 @@
 (defconst romacs-attach--thumbnail-margin 2
   "Pixels round a chip's thumbnail.")
 
+(defun romacs-attach--glyph (role)
+  "Icon text for ROLE from `romacs-icons-roles', falling back to shipped text."
+  (or (romacs-icon-text role) (romacs-icons-shipped-text role)))
+
 (defun romacs-attach--thumbnail (item &optional height)
   "A thumbnail of ITEM, HEIGHT pixels tall with its margin or two ems: a
 `:file' image the header probe sized, decoded off the evaluator at chip
@@ -54,7 +57,7 @@ size; else its type's icon."
                                              :max-width '(4 . em)
                                              :ascent 'center :margin romacs-attach--thumbnail-margin))
     (or (romacs-icon (romacs-attach--icon-name (plist-get item :mime)) 'romacs-attach-chip)
-        (romacs-agent-glyph 'attachment))))
+        (romacs-attach--glyph 'attachment))))
 
 (defun romacs-attach--glued (string)
   "STRING with each plain space a no-break space drawn as a plain one: a
@@ -73,7 +76,7 @@ so a tray's line breaks between chips, never inside one."
   "What plan ENTRY's chip warns of: refused, changed or converted; or nil."
   (let ((refused (plist-get (cdr entry) :refused)))
     (if refused
-        (propertize (concat " " (romacs-agent-glyph 'warning) " " refused) 'face 'romacs-attach-refused)
+        (propertize (concat " " (romacs-attach--glyph 'warning) " " refused) 'face 'romacs-attach-refused)
       (when-let* ((text (if (romacs-attach-changed-p (car entry)) "changed" (plist-get (cdr entry) :badge))))
         (propertize (concat " " text) 'face 'romacs-attach-badge)))))
 
