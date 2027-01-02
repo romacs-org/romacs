@@ -93,7 +93,12 @@ fn retreat_column(
 
 /// Advance COLUMN across one store chunk SLICE under RULE, returning the new
 /// column and GNU byte length consumed.
-fn advance_slice(mut column: usize, slice: Slice<'_>, rule: &crate::width_rule::WidthRule) -> (usize, usize) {
+fn advance_slice(
+    mut column: usize,
+    slice: Slice<'_>,
+    multibyte: bool,
+    rule: &crate::width_rule::WidthRule,
+) -> (usize, usize) {
     match slice {
         Slice::Utf8(s) => (rule.advance(column, s), s.len()),
         Slice::Raw(b) => {
@@ -101,7 +106,7 @@ fn advance_slice(mut column: usize, slice: Slice<'_>, rule: &crate::width_rule::
             for &byte in b {
                 let code = if byte < 0x80 { u32::from(byte) } else { 0x80 };
                 column += rule.columns(code, column);
-                bytes += if byte < 0x80 { 1 } else { 2 };
+                bytes += 1 + usize::from(multibyte && !byte.is_ascii());
             }
             (column, bytes)
         }
@@ -303,10 +308,11 @@ impl TextBody {
                 PrefixReuse::Continue(next_end, next_col) => (end, column) = (next_end, next_col),
             }
         }
+        let multibyte = self.store.text().is_multibyte();
         let chunks = self.store.text().non_printable_chunks(end..r.end).map_err(|_| "index out of range")?;
         for (slice, at) in chunks {
             column += at - end;
-            let (next_col, width) = advance_slice(column, slice, rule);
+            let (next_col, width) = advance_slice(column, slice, multibyte, rule);
             note_column_scanned_bytes(width);
             column = next_col;
             end = at + width;
@@ -548,4 +554,20 @@ impl TextBody {
         }
         None
     }
+}
+
+#[test]
+fn native_octet_columns_advance_one_source_byte() {
+    let piece = romacs_store::Piece::from_raw(vec![b'A', 0xff, 0xe9, b'\t', b'B'], false);
+    let text = super::Text::from_piece(&piece);
+    let rule = crate::width_rule::WidthRule::plain(8);
+    assert_eq!(text.len_bytes(), 5);
+    assert_eq!(
+        text.body().column_range(0..3, &rule, None).unwrap(),
+        Some(3)
+    );
+    assert_eq!(
+        text.body().column_range(0..5, &rule, None).unwrap(),
+        Some(9)
+    );
 }

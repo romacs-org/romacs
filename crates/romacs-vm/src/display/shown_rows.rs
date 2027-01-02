@@ -232,6 +232,9 @@ impl Vm {
         let id = self.window(window)?.id;
         let kept = key.as_ref().and_then(|key| self.display_state.walks.remove(&id).filter(|walk| walk.key.as_ref() == Some(key)));
         let walk = if elements {
+            if let Some(clipped) = self.truncated_octets(window, question, highlight)? {
+                return Ok(Some(clipped));
+            }
             self.convert_screen(window, question, highlight, kept)?
         } else {
             self.walk_over(window, question.shown.clone(), Input::Characters, highlight, kept)?
@@ -330,13 +333,13 @@ impl Vm {
                         }
                         Some(elements)
                     }
-                    Err(fault) => return self.iterator_refused(&fault).map(|()| None),
+                    Err(fault) => return self.refused_rows(buffer, &shown, fault),
                 }
             }
         };
         let region_face = self.known_symbol(crate::known::Known::Region);
         if elements.is_none() && self.shows_octets(buffer, &shown) {
-            return Err("unibyte escapes require display elements".into());
+            return Ok(None);
         }
         let mut sources = ElementFaces::new(self, window, buffer, shown.clone())?;
         match highlight {

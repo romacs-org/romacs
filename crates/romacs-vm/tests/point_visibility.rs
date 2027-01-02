@@ -657,3 +657,57 @@ fn unibyte_long_line_converts_only_screenfuls_of_escapes() {
     assert!((1..100 * 24 * 16).contains(&bytes), "{bytes} source bytes");
     assert!((100 * 20..100 * 24 * 8).contains(&text.utf8.len()));
 }
+
+fn assert_binary_window_budget(s: &mut Session) {
+    let converted = eval(s, "(cdr (assq 'window-text-bytes (romacs--display-stats)))");
+    let bytes = converted.parse::<usize>().unwrap();
+    assert!(bytes < 100 * 24 * 10, "{bytes} source bytes");
+}
+
+#[test]
+fn unibyte_window_end_preserves_truncated_tails_and_bounds_narrowed_probes() {
+    let mut s = session();
+    eval(
+        &mut s,
+        r#"(progn
+             (switch-to-buffer (get-buffer-create "binary window end"))
+             (set-buffer-multibyte nil)
+             (let ((bytes (unibyte-string 255)))
+               (dotimes (_ 17) (setq bytes (concat bytes bytes)))
+               (insert bytes))
+             (goto-char 1)
+             (setq-local truncate-lines t))"#,
+    );
+    for setup in [
+        "nil",
+        r#"(save-excursion (goto-char (point-max)) (insert "\nshort\n"))"#,
+        r#"(progn (goto-char 1) (insert "a\n")
+                  (set-window-start nil 1)
+                  (narrow-to-region 100001 131073)
+                  (goto-char (point-min)))"#,
+    ] {
+        eval(&mut s, setup);
+        eval(&mut s, "(romacs--display-stats t)");
+        assert_eq!(eval(&mut s, "(= (window-end nil t) (point-max))"), "t");
+        assert_binary_window_budget(&mut s);
+        eval(&mut s, "(romacs--display-stats t)");
+        s.paint();
+        assert_eq!(
+            eval(&mut s, "(= (window-end) (window-end nil t) (point-max))"),
+            "t"
+        );
+        assert_binary_window_budget(&mut s);
+    }
+    eval(
+        &mut s,
+        "(progn (widen) (set-window-start nil 1)
+                (narrow-to-region 100001 131073)
+                (setq-local truncate-lines nil)
+                (romacs--display-stats t))",
+    );
+    assert_eq!(
+        eval(&mut s, "(< (point-min) (window-end nil t) (point-max))"),
+        "t"
+    );
+    assert_binary_window_budget(&mut s);
+}

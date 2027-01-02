@@ -537,3 +537,32 @@ fn a_password_shows_as_its_stars() {
         (set-buffer old))");
     assert_eq!(mini(&mut vm).0, "Secret: ***** [ok]");
 }
+
+#[test]
+fn unibyte_mini_wraps_escapes_and_clips_at_the_source_row() {
+    let mut vm = vm();
+    eval(
+        &mut vm,
+        r#"(let ((old (current-buffer)))
+             (setq resize-mini-windows t max-mini-window-height 2)
+             (set-buffer (window-buffer (minibuffer-window)))
+             (set-buffer-multibyte nil)
+             (dotimes (_ 24) (insert (unibyte-string 233)))
+             (overlay-put (make-overlay 1 2) 'before-string ">")
+             (set-buffer old))"#,
+    );
+    let (text, height, _, start, _) = mini(&mut vm);
+    assert_eq!(text, format!(">{}", "\\351".repeat(24)));
+    assert_eq!((height, start), (2 * LINE, 0));
+    eval(
+        &mut vm,
+        "(let ((old (current-buffer)))
+           (set-buffer (window-buffer (minibuffer-window)))
+           (goto-char (point-max))
+           (insert (unibyte-string 10 255 10 66))
+           (set-window-point (minibuffer-window) (point-max))
+           (set-buffer old))",
+    );
+    let (text, height, _, start, _) = mini(&mut vm);
+    assert_eq!((height, &text[start..]), (2 * LINE, "\\377\nB"));
+}
