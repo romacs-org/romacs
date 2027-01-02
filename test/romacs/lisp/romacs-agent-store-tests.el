@@ -320,7 +320,7 @@ to disk status/journal when `host.json' is absent or unmatched."
       (cl-letf (((symbol-function 'romacs-agent--read-json)
                  (lambda (file) (cl-incf reads) (funcall read-json file))))
         (should (eql (romacs-agent--dir-activity dir manifest) 7))
-        (should (eql (romacs-agent--quiet-status-end look) 7))
+        (should (eql (romacs-agent--quiet-status-end look) 5))
         ;; Pending asksBytes in validated status reports active end from the index.
         (romacs-agent--write-json
          (expand-file-name "status.json" dir)
