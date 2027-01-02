@@ -256,7 +256,9 @@ Reuse approvals and live worker state from an existing mirror if one
 has already been opened, without creating a mirror on the board path."
   (let* ((id (gethash "id" row))
          (mirror (gethash id (romacs-agent-remote-sessions source))))
-    (if (and mirror (or (romacs-agent-crew mirror) (romacs-agent-children-summary mirror)))
+    (if (and mirror (or (romacs-agent-crew mirror)
+                        (romacs-agent-children-summary mirror)
+                        (romacs-agent-subagents mirror)))
         (romacs-agent-summary--of source (romacs-agent-remote--mirror source row) nil)
       (romacs-agent-summary-from-remote-row row (and mirror (romacs-agent-approvals mirror))))))
 

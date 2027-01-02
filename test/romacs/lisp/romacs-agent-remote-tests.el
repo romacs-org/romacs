@@ -701,6 +701,25 @@ eagerly allocating a `romacs-agent' mirror on the board/summary path."
                (should (equal direct via-mirror))
                (should (= (romacs-agent-summary-waiting-count direct) 1))
                (should (= (romacs-agent-summary-user-wait-count direct)
-                          (if (eq policy 'allow) 0 1)))))))))))
+                          (if (eq policy 'allow) 0 1))))))
+         ;; Pre-flush subagents on an existing mirror fall back to mirror summary.
+         (let* ((sub-row (romacs-agent-rpc-object
+                          "id" "r-sub" "title" "With subagent" "cwd" "/work/sub"
+                          "parent" "lead-1" "harness" "claude" "provider" "claude-work"
+                          "model" "claude-opus-4-6" "state" "idle" "key" "waiting"
+                          "reply" "Waiting on worker" "done_seq" 1 "last_time" (float-time)))
+                (_ (puthash "r-sub" sub-row (romacs-agent-client-rows client)))
+                (sub-mirror (romacs-agent-board-source-live source "r-sub"))
+                (subagents (make-hash-table :test #'equal)))
+           (puthash "t1" (list :tool "t1" :state "running" :subagent t :task t :time (float-time)) subagents)
+           (setf (romacs-agent-subagents sub-mirror) subagents)
+           (romacs-agent-summary-forget-ids source '("r-sub"))
+           (let ((got (romacs-agent-summary "r-sub" source))
+                 (via-mirror (romacs-agent-summary--of source sub-mirror nil)))
+             (should-not (romacs-agent-crew sub-mirror))
+             (should-not (romacs-agent-children-summary sub-mirror))
+             (should (equal got via-mirror))
+             (should (eq (romacs-agent-summary-state got) 'running))
+             (should-not (romacs-agent-summary-reply got)))))))))
 
 ;;; romacs-agent-remote-tests.el ends here
