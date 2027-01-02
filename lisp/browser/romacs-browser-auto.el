@@ -41,7 +41,7 @@
 (declare-function romacs-browser-downloads-release "romacs-browser-downloads" (id))
 (declare-function romacs-mcp-deferred-retime "romacs-mcp-peer" (deadline))
 (declare-function romacs-mcp-deferred-wake "romacs-mcp-peer" ())
-(declare-function romacs-mcp-call-wanted-function "romacs-mcp-peer" ())
+(declare-function romacs-mcp-call-wanted-function "romacs-mcp" ())
 (defvar romacs-browser-page)
 (defvar romacs-browser-popup-p)
 (defvar romacs-browser-download-prompt)
@@ -92,7 +92,7 @@ page id to its owner.")
     (cond ((null state) (user-error "No page %s; browser_pages lists them" page))
           ((and (plist-get state :dead) (not dead))
            (user-error "Page %s is dead: its browser ended or it crashed; close it, or open it again" page)))
-    (when-let* ((kept (gethash page romacs-browser-wait--opened))) (setcdr kept (float-time)))
+    (romacs-browser-wait-touch page)
     page))
 
 (defun romacs-browser-auto-keep (page buffer owner)
@@ -108,30 +108,23 @@ page id to its owner.")
   "Forget automated page PAGE, and kill its hidden buffer."
   (remhash page romacs-browser-auto--previews)
   (remhash page romacs-browser-auto--owners)
-  (remhash page romacs-browser-wait--late)
-  (remhash page romacs-browser-wait--last)
-  (when-let* ((kept (gethash page romacs-browser-wait--opened)))
-    (romacs-browser-wait-set-hidden page nil)
-    (when (buffer-live-p (car kept)) (kill-buffer (car kept)))))
+  (when-let* ((buffer (romacs-browser-wait-forget page)))
+    (when (buffer-live-p buffer) (kill-buffer buffer))))
 
 (defun romacs-browser-auto-reap ()
   "Close hidden pages unused for `romacs-browser-auto-idle-close' seconds,
 and forget those whose buffer is gone."
-  (let ((opened nil))
-    (maphash (lambda (page kept) (push (cons page (if (buffer-live-p (car kept)) (cdr kept) 0)) opened))
-             romacs-browser-wait--opened)
-    (mapc #'romacs-browser-auto-forget
-          (romacs-browser-settle-idle opened (float-time) romacs-browser-auto-idle-close)))
-  (when (zerop (hash-table-count romacs-browser-wait--opened))
+  (mapc #'romacs-browser-auto-forget
+        (romacs-browser-settle-idle (romacs-browser-wait-hidden-usage) (float-time) romacs-browser-auto-idle-close))
+  (unless (romacs-browser-wait-any-hidden-p)
     (cancel-timer romacs-browser-auto--timer)
     (setq romacs-browser-auto--timer nil)))
 
 (defun romacs-browser-auto-reset ()
   "Clear automation tables, active watches and the idle reaper timer."
-  (dolist (table (list romacs-browser-wait--late romacs-browser-wait--last romacs-browser-wait--opened
-                       romacs-browser-auto--previews romacs-browser-auto--owners romacs-browser-auto--downloads))
+  (romacs-browser-wait-reset)
+  (dolist (table (list romacs-browser-auto--previews romacs-browser-auto--owners romacs-browser-auto--downloads))
     (clrhash table))
-  (setq romacs-browser-wait--watches nil)
   (when (timerp romacs-browser-auto--timer)
     (cancel-timer romacs-browser-auto--timer)
     (setq romacs-browser-auto--timer nil)))
@@ -142,7 +135,7 @@ when OPENER is a hidden automated page: its buffer, else nil.  A dead
 one is kept too, for browser_pages to say so."
   (let* ((page (plist-get plist :popup-page))
          (state (romacs-browser-wait-state page)))
-    (when (and state (gethash opener romacs-browser-wait--opened))
+    (when (and state (romacs-browser-wait-hidden-p opener))
       (let ((buffer (generate-new-buffer " *agent web*")))
         (with-current-buffer buffer (setq-local romacs-browser-popup-p t))
         (romacs-browser-own-page page buffer)
@@ -153,7 +146,7 @@ one is kept too, for browser_pages to say so."
 (defun romacs-browser-auto-answers-p (page plist)
   "Whether PAGE answers its question PLIST itself: a hidden automated
 page does, a download's where it goes too."
-  (and (gethash page romacs-browser-wait--opened)
+  (and (romacs-browser-wait-hidden-p page)
        (memq (plist-get plist :type) romacs-browser-auto--hidden-questions)
        t))
 
@@ -225,10 +218,7 @@ a watched page.  Forget the download id when the download ends."
       (remhash id romacs-browser-auto--downloads))
     (unless (or (and (eq type 'prompt) (romacs-browser-auto-answers-p page plist))
                 (and (eq type 'download) (not started)))
-      (when-let* ((watch (romacs-browser-wait-owner page)))
-        (setcdr watch (romacs-browser-settle-heard (cdr watch) type plist)))
-      (when (and (assq page romacs-browser-wait--watches) (fboundp 'romacs-mcp-deferred-wake))
-        (romacs-mcp-deferred-wake)))))
+      (romacs-browser-wait-hear page type plist))))
 
 (defun romacs-browser-auto-claim-mail (page _plist)
   "Claim a mail link on PAGE while a watch acts there or navigates it."
@@ -264,7 +254,7 @@ a watched page.  Forget the download id when the download ends."
   "Open URL-INPUT with READ for OWNER, replacing DEAD in place if shown."
   (let* ((url (romacs-browser-url-from-input url-input))
          ;; A reopened preview no window shows stays outside hidden pages and asks the user, like a buried live one.
-         (reuse (and dead (not (gethash dead romacs-browser-wait--opened)) (romacs-browser-auto-buffer dead)))
+         (reuse (and dead (not (romacs-browser-wait-hidden-p dead)) (romacs-browser-auto-buffer dead)))
          (buffer (or reuse (generate-new-buffer " *agent web*")))
          (inhibit-quit t) watch page)
     (romacs-browser-auto-listen)
@@ -284,7 +274,8 @@ a watched page.  Forget the download id when the download ends."
     (romacs-browser-wait-run watch (and show (lambda () (romacs-browser-auto-show page))))))
 
 (defun romacs-browser-auto-open (url read &optional name owner show)
-  "Open or update a page at URL with READ options, optional preview NAME, OWNER and SHOW."
+  "Open or update a page at URL with READ options.
+Optional NAME names a reusable preview scoped by OWNER; SHOW displays it."
   (require 'romacs-browser-read)
   (require 'romacs-browser-url)
   (let* ((page (romacs-browser-auto-preview name owner))
@@ -305,7 +296,7 @@ a watched page.  Forget the download id when the download ends."
                                 "page" page "url" (romacs-browser-settle-clip-url (plist-get state :url))
                                 "title" (plist-get state :title)
                                 "shown" (romacs-browser-wait-shown (memq page seen) state)
-                                "hidden" (if (gethash page romacs-browser-wait--opened) t :false)
+                                "hidden" (if (romacs-browser-wait-hidden-p page) t :false)
                                 "mine" (if (equal (gethash page romacs-browser-auto--owners 'nobody) caller) t :false)
                                 "dead" (if (plist-get state :dead) t :false)))))))
 
@@ -339,7 +330,10 @@ a watched page.  Forget the download id when the download ends."
                (pcase (romacs-browser-settle-match-step result last gone end (float-time) now)
                  (`(finish ,value) (list (romacs-browser-auto--snapshot-answer page value wanted)))
                  (`(failed ,type . ,args) (signal type args))
-                 (`(retry ,at) (setq next at) (romacs-mcp-deferred-retime at) nil)))))))
+                 (`(retry ,at)
+                  (setq next at)
+                  (when (fboundp 'romacs-mcp-deferred-retime) (romacs-mcp-deferred-retime at))
+                  nil)))))))
      nil nil caller)))
 
 (defun romacs-browser-auto-navigate (page url go read &optional preview show)
@@ -492,7 +486,7 @@ On interruption report only keys whose key-down was never sent."
      watch :routes (plist-get did :routes) :new-document (plist-get did :loads)
      :fields (append (nreverse fields) (plist-get did :fields))
      :requested (if (plist-member (cdr watch) :requested) (plist-get (cdr watch) :requested) (plist-get did :downloads))
-     :not-sent (or (eq asked 'not-sent) (and (eq asked 'partial) (not (gethash page romacs-browser-wait--opened))))
+     :not-sent (or (eq asked 'not-sent) (and (eq asked 'partial) (not (romacs-browser-wait-hidden-p page))))
      :interrupted (and acted (eq asked 'interrupted) action)
      :note (or (plist-get did :note) (and asked (romacs-browser-settle-stopped-note left action acted asked nil keys)))
      :until-start (min (+ (float-time) (romacs-browser-settle-act-start action did asked))
@@ -520,7 +514,7 @@ On interruption report only keys whose key-down was never sent."
                    (romacs-browser-settle-stopped-note left action nil nil (seq-take steps (length fields)))))
       (romacs-browser-asking
        (setq asked (or (nth 2 problem) 'interrupted) keys (nth 3 problem))
-       (when (and (eq asked 'not-sent) (gethash page romacs-browser-wait--opened))
+       (when (and (eq asked 'not-sent) (romacs-browser-wait-hidden-p page))
          (unless fields (romacs-browser-wait-put watch :input 'refused))
          (setq asked 'blocked)))
       (quit

@@ -93,7 +93,11 @@ fn function_key(name: &str) -> Option<(Cow<'static, str>, u16, &'static str)> {
     if let Some((dom, code, text)) = named {
         return Some((Cow::Borrowed(dom), code, text));
     }
-    let number: u16 = name.strip_prefix('f')?.parse().ok().filter(|n| (1..=24).contains(n))?;
+    let rest = name.strip_prefix('f')?;
+    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let number: u16 = rest.parse().ok().filter(|n| (1..=24).contains(n))?;
     Some((Cow::Owned(format!("F{number}")), 0x6F + number, ""))
 }
 
@@ -296,7 +300,7 @@ mod tests {
         for bits in [SUPER, HYPER, ALT] {
             assert_eq!(dom_key(character_event(bits | 'a' as i64).unwrap()), Ok(None), "{bits:#x}");
         }
-        for bad in ["mouse-1", "f0", "f25"] {
+        for bad in ["mouse-1", "f0", "f25", "f+1"] {
             assert!(dom_key(symbol_event(bad)).is_err(), "{bad}");
         }
     }

@@ -91,7 +91,7 @@ include is \"none\"."
                      :matchLimit romacs-agent-browser--match-limit :hrefLimit romacs-agent-browser--href-limit))))))
 
 (defun romacs-agent-browser--page (arguments &optional dead)
-  "The page ARGUMENTS name, or the one the user looks at; a dead one only when DEAD."
+  "Resolve the page ARGUMENTS name, or the visible one; allow dead when DEAD."
   (romacs-browser-auto-page (romacs-mcp-arg arguments "page") dead))
 
 (defun romacs-agent-browser--close-pages (arguments)

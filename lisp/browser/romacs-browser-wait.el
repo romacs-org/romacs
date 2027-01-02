@@ -28,11 +28,11 @@
 (declare-function romacs-mcp-defer "romacs-mcp-peer" (poll &optional deadline cleanup))
 (declare-function romacs-mcp-deferred-retime "romacs-mcp-peer" (deadline))
 (declare-function romacs-mcp-deferred-wake "romacs-mcp-peer" ())
-(declare-function romacs-mcp-call-wanted-function "romacs-mcp-peer" ())
+(declare-function romacs-mcp-call-wanted-function "romacs-mcp" ())
 (defvar romacs-mcp-serving)
 
 (defvar romacs-browser-wait--opened (make-hash-table)
-  "The pages automated sessions opened and have not shown: page id to (BUFFER . LAST-USED).")
+  "Hidden automated pages not yet shown: page id to (BUFFER . LAST-USED).")
 
 (defvar romacs-browser-wait--late (make-hash-table)
   "What pages did while no watch waited on them, for their next answer:
@@ -52,6 +52,49 @@ Each entry is (PAGE . WATCH), WATCH a plist updated by page events
   "Record PAGE's hidden BUFFER, or nil when shown or closed."
   (if buffer (puthash page (cons buffer (float-time)) romacs-browser-wait--opened)
     (remhash page romacs-browser-wait--opened)))
+
+(defun romacs-browser-wait-hidden-p (page)
+  "Return non-nil when PAGE is currently tracked as a hidden automated page."
+  (and (gethash page romacs-browser-wait--opened) t))
+
+(defun romacs-browser-wait-touch (page)
+  "Update PAGE's last-used timestamp if PAGE is tracked as hidden."
+  (when-let* ((kept (gethash page romacs-browser-wait--opened)))
+    (setcdr kept (float-time))))
+
+(defun romacs-browser-wait-hidden-usage ()
+  "Return (PAGE . LAST-USED) for all hidden pages, using 0 for dead buffers."
+  (let ((opened nil))
+    (maphash (lambda (page kept)
+               (push (cons page (if (buffer-live-p (car kept)) (cdr kept) 0)) opened))
+             romacs-browser-wait--opened)
+    opened))
+
+(defun romacs-browser-wait-any-hidden-p ()
+  "Return non-nil when at least one hidden automated page is tracked."
+  (> (hash-table-count romacs-browser-wait--opened) 0))
+
+(defun romacs-browser-wait-forget (page)
+  "Drop PAGE's late, last and hidden records, returning its hidden buffer if any."
+  (remhash page romacs-browser-wait--late)
+  (remhash page romacs-browser-wait--last)
+  (when-let* ((kept (gethash page romacs-browser-wait--opened)))
+    (remhash page romacs-browser-wait--opened)
+    (car kept)))
+
+(defun romacs-browser-wait-reset ()
+  "Clear wait tables and active watches."
+  (clrhash romacs-browser-wait--late)
+  (clrhash romacs-browser-wait--last)
+  (clrhash romacs-browser-wait--opened)
+  (setq romacs-browser-wait--watches nil))
+
+(defun romacs-browser-wait-hear (page type plist)
+  "Update PAGE's active watch with event TYPE and PLIST and wake waiters."
+  (when-let* ((watch (romacs-browser-wait-owner page)))
+    (setcdr watch (romacs-browser-settle-heard (cdr watch) type plist)))
+  (when (and (assq page romacs-browser-wait--watches) (fboundp 'romacs-mcp-deferred-wake))
+    (romacs-mcp-deferred-wake)))
 
 (defun romacs-browser-wait-shown (visible state &optional answer)
   "Whether a VISIBLE page in STATE can render, as JSON.  Tell ANSWER why."

@@ -44,12 +44,12 @@ Apply FINISH to the decoded reply, or return the reply itself."
                (when (and ticket (setq json (romacs-browser-take-reply ticket)))
                  (setq ticket nil)
                  ;; A nonlocal exit from FINISH will retry this poll.
-                 (romacs-mcp-deferred-retime (float-time))))
+                 (when (fboundp 'romacs-mcp-deferred-retime) (romacs-mcp-deferred-retime (float-time)))))
              (cond (json (let ((reply (json-parse-string json :object-type 'hash-table
                                                          :null-object :null :false-object :false)))
                            (list (if finish (funcall finish reply) reply))))
                    ((>= (float-time) end) (error "Timed out waiting for the browser"))
-                   (t (romacs-mcp-deferred-retime end) nil)))
+                   (t (when (fboundp 'romacs-mcp-deferred-retime) (romacs-mcp-deferred-retime end)) nil)))
          (romacs-browser-asking
           (user-error "A page question interrupted this call. No result is available. Check for effects before retrying."))))
      (lambda () (when ticket (romacs-browser-cancel (prog1 ticket (setq ticket nil)))))
