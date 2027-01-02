@@ -148,7 +148,10 @@ impl Vm {
         match hold {
             Hold::Cursor => if let Some(index) = payload.index_value() { self.map_cursors.close(index); },
             Hold::Output => if let Some(depth) = payload.index_value() { self.release_output_claim(depth); },
-            Hold::Callback => self.turn_claims.leave_callback(),
+            Hold::Callback => {
+                let own = self.owner_turns.owner.and_then(|buffer| self.buffer_claim(buffer));
+                self.turn_claims.leave_callback(own);
+            }
             Hold::Buffer => if self.live_buffer_value(payload) { self.set_buffer_cell(payload); },
             Hold::Excursion => if self.marker(payload).is_ok_and(|m| self.live_buffer_value(m.buffer)) {
                 self.restore_excursion_data(payload)?;

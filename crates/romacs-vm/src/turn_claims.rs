@@ -12,7 +12,8 @@
 //! a command which may be waiting for its reply. A timer run in a
 //! command's wait claims nothing for the command, but queues behind a peer.
 //! An isolate's callback claims for itself: what it newly claims is its
-//! own through its waits, and let go as it ends (`enter_callback`).
+//! own through its waits, and let go as it ends (`enter_callback`), but
+//! for the command's own buffer, which stays the command's.
 use std::collections::BTreeMap;
 
 use romacs_core::claims::{Claims, Queued};
@@ -64,13 +65,9 @@ impl TurnClaims {
     }
 
     /// Keep the turn's claims and hold its own buffer when free, so
-    /// type-ahead there waits for the parked command: no callback it runs
-    /// lets go of that one.
+    /// type-ahead there waits for the parked command.
     pub(crate) fn park(&mut self, id: TurnId, owner: Option<BufferId>) {
-        if let Some(buffer) = owner {
-            self.claims.grant(ClaimKey::Buffer(buffer), id);
-            for (_, claimed) in self.callbacks.iter_mut().filter(|(turn, _)| *turn == id) { claimed.retain(|&b| b != buffer); }
-        }
+        if let Some(buffer) = owner { self.claims.grant(ClaimKey::Buffer(buffer), id); }
         self.set_running(None);
     }
 
@@ -83,10 +80,12 @@ impl TurnClaims {
 
     /// The running turn's innermost callback ended, however it did: release
     /// what it claimed, and neither its caller's claims nor an outer one's.
-    pub(crate) fn leave_callback(&mut self) {
+    /// OWN, the buffer the turn's command runs for, stays the command's
+    /// however the claim came, or type-ahead there would not wait for it.
+    pub(crate) fn leave_callback(&mut self, own: Option<BufferId>) {
         let ended = self.callbacks.iter().rposition(|&(turn, _)| Some(turn) == self.running);
         let claimed = ended.map(|at| self.callbacks.remove(at).1);
-        for buffer in claimed.into_iter().flatten() { self.release(ClaimKey::Buffer(buffer)); }
+        for buffer in claimed.into_iter().flatten().filter(|&buffer| Some(buffer) != own) { self.release(ClaimKey::Buffer(buffer)); }
     }
 
     /// TURN has newly claimed KEY: its innermost callback's, if it runs one.
@@ -553,8 +552,8 @@ mod tests {
         assert!(claims.takes(outer_s, command, false) && claims.takes(owner_s, command, false));
         assert!(claims.enter_callback());
         for buffer in [caller_s, outer_s, inner_s] { assert!(claims.takes(buffer, command, false)); }
-        // The inner one waits: the command's buffer is the command's again,
-        // and a peer begins a callback, which outlasts both.
+        // The inner one waits, and a peer begins a callback, which outlasts
+        // both.
         claims.park(command, Some(owner_s));
         claims.set_running(Some(peer));
         assert!(claims.takes(queued_s, peer, false) && claims.enter_callback() && claims.takes(peer_s, peer, false));
@@ -564,11 +563,32 @@ mod tests {
         claims.release(ClaimKey::Buffer(queued_s));
         claims.set_running(Some(command));
         assert_eq!(held(&claims), [1, 1, 1, 1, 2, 1]);
-        claims.leave_callback();
+        claims.leave_callback(Some(owner_s));
         assert_eq!(held(&claims), [1, 1, 0, 0, 2, 1], "the inner callback's, one handed to it in line");
-        claims.leave_callback();
+        claims.leave_callback(Some(owner_s));
         assert_eq!(held(&claims), [1, 0, 0, 0, 2, 1], "the outer callback's");
-        claims.leave_callback();
+        claims.leave_callback(Some(owner_s));
         assert_eq!(held(&claims), [1, 0, 0, 0, 2, 1], "the command runs none");
+    }
+
+    /// The waiting command's own buffer stays the command's when a callback
+    /// queued for it behind a peer: what is typed there waits for the command.
+    #[test]
+    fn the_command_keeps_its_own_buffer_a_callback_waited_for() {
+        let mut vm = crate::Vm::new();
+        let buffer = vm.eval_source_raw("(get-buffer-create \"own\")").unwrap();
+        let own = vm.buffer_claim(buffer).unwrap();
+        let (key, [command, peer]) = (ClaimKey::Buffer(own), [1, 2].map(TurnId));
+        vm.note_command_owner(buffer);
+        vm.turn_claims.set_running(Some(peer));
+        assert!(vm.turn_claims.takes(own, peer, false));
+        vm.turn_claims.set_running(Some(command));
+        assert!(vm.turn_claims.enter_callback() && vm.turn_claims.enqueue(key, command));
+        vm.turn_claims.park(command, Some(own));
+        vm.turn_claims.end(peer);
+        vm.turn_claims.set_running(Some(command));
+        assert_eq!(vm.turn_claims.claims.holder(key), Some(command));
+        vm.release_hold(crate::repr::Hold::Callback, crate::Value::NIL, crate::Value::NIL).unwrap();
+        assert_eq!(vm.turn_claims.claims.holder(key), Some(command));
     }
 }
