@@ -99,8 +99,8 @@ else `application/octet-stream'."
               (mailcap-extension-to-mime extension))
             "application/octet-stream")))))
 
-(defun romacs-attach--identity (file)
-  "FILE's size and modification time, as an item records them."
+(defun romacs-attach-identity (file)
+  "Return FILE's size and modification time as (SIZE . MTIME) for change detection."
   (let ((attributes (file-attributes file)))
     (cons (file-attribute-size attributes) (float-time (file-attribute-modification-time attributes)))))
 
@@ -111,7 +111,7 @@ else `application/octet-stream'."
     (when (file-remote-p file) (user-error "Attach a local file"))
     (unless (file-regular-p file) (user-error "Not a regular file: %s" file))
     (let* ((mime (romacs-attach--mime file))
-           (identity (romacs-attach--identity file)))
+           (identity (romacs-attach-identity file)))
       (append properties
               (list :id (romacs-attach--id) :path file :name (file-name-nondirectory file)
                     :mime mime :bytes (car identity) :identity identity
@@ -121,11 +121,11 @@ else `application/octet-stream'."
 
 (defun romacs-attach-changed-p (item)
   "Non-nil when ITEM's file is not what was attached (size or time)."
-  (not (equal (ignore-errors (romacs-attach--identity (plist-get item :path))) (plist-get item :identity))))
+  (not (equal (ignore-errors (romacs-attach-identity (plist-get item :path))) (plist-get item :identity))))
 
 (defun romacs-attach--now (item)
   "ITEM with its file's size as it is now: a send takes the file as it is."
-  (let ((identity (ignore-errors (romacs-attach--identity (plist-get item :path)))))
+  (let ((identity (ignore-errors (romacs-attach-identity (plist-get item :path)))))
     (if (or (null identity) (equal identity (plist-get item :identity))) item
       (append (list :bytes (car identity) :identity identity) item))))
 
