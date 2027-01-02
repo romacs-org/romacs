@@ -83,6 +83,23 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
                       (prog1 (apply query args) (documents-tests--pdf file t)))))
            (should-error (documents-query-file reader '(text 2)) :type 'document-error)))))))
 
+(ert-deftest documents-agent-never-paints-a-hit-after-a-replacement ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file))
+          (query (symbol-function 'romacs-agent-documents--query)) painted)
+      (unwind-protect
+          (with-current-buffer buffer
+            ;; SMELL(test-stub): Deliver a replacement between the real search result and painting its hits.
+            (cl-letf (((symbol-function 'romacs-agent-documents--query)
+                       (lambda (source request)
+                         (prog1 (funcall query source request)
+                           (setq documents--generation (documents--generation file nil)))))
+                      ((symbol-function 'documents-mark) (lambda (hits) (setq painted hits))))
+              (should-error (romacs-agent-documents--point-at (documents-reader file) 2 "kidney")
+                            :type 'document-error)
+              (should-not painted)))
+        (kill-buffer buffer)))))
+
 (ert-deftest documents-agent-view-reads-text-only-from-the-edition-it-described ()
   (documents-tests--with-pdf file
     (let ((buffer (find-file-noselect file)) (state (symbol-function 'romacs-agent-documents--state)))

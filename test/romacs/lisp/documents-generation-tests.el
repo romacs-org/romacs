@@ -498,22 +498,21 @@
         (documents-cancel)
         (should-not documents--candidate)))))
 
-(ert-deftest documents-agent-never-paints-a-hit-after-a-replacement ()
-  (documents-tests--with-pdf file
-    (let ((buffer (find-file-noselect file))
-          (query (symbol-function 'romacs-agent-documents--query)) painted)
-      (unwind-protect
-          (with-current-buffer buffer
-            ;; SMELL(test-stub): Deliver a replacement between the real search result and painting its hits.
-            (cl-letf (((symbol-function 'romacs-agent-documents--query)
-                       (lambda (source request)
-                         (prog1 (funcall query source request)
-                           (setq documents--generation (documents--generation file nil)))))
-                      ((symbol-function 'documents-mark) (lambda (hits) (setq painted hits))))
-              (should-error (romacs-agent-documents--point-at (documents-reader file) 2 "kidney")
-                            :type 'document-error)
-              (should-not painted)))
-        (kill-buffer buffer)))))
+(ert-deftest documents-redrawing-a-broken-page-tries-only-one-copy ()
+  (documents-tests--with-surfaces
+    (documents-tests--public-file file)
+    (documents--open)
+    (documents--opened (documents-tests--ready file))
+    (should-not (plist-get documents--generation :private))
+    (documents-tests--pdf file t)
+    (documents--event '(romacs-document 1 failed (:error "page upload failed")))
+    (should documents--candidate)
+    (documents--event '(romacs-document 2 failed (:error "page upload failed")))
+    (should-not documents--candidate)
+    (documents--event '(romacs-document 1 failed (:error "page upload failed")))
+    (should-not documents--candidate)
+    (documents--revert)
+    (should documents--candidate)))
 
 (ert-deftest documents-note-rechecks-the-edition-after-reading-the-store-and-label ()
   (documents-tests--with-pdf file

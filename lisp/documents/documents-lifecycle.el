@@ -84,7 +84,7 @@ opens the file.")
 (defun documents--generation (file password)
   "A new generation of FILE with PASSWORD, naming no edition yet."
   (list :id (cl-incf documents--serial) :file file :password password :modtime nil
-        :edition nil :doc nil :identity nil :private nil :users 0))
+        :edition nil :doc nil :identity nil :private nil :retried nil :users 0))
 
 (defun documents--bind (generation opened)
   "Let GENERATION name the edition OPENED, as a query or the view reports it."
@@ -416,7 +416,9 @@ Show STAGE drawn at PLACE, or display PROBLEM."
       (cond ((not documents--pages) (documents--failed plist))
             ((documents--missing-p documents--generation) (documents--ensure-view))
             ((and (documents--pdf-p) (not (plist-get documents--generation :private))
-                  (not documents--candidate))
+                  (not documents--candidate) (not (plist-get documents--generation :retried)))
+             ;; A broken page can fail on every redraw, including in the replacement.
+             (setf (plist-get documents--generation :retried) t)
              (documents--revert))
             ((not (plist-get documents--generation :private))
              (message "Could not draw this page (%s)" (plist-get plist :error)))
