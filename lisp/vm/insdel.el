@@ -70,6 +70,11 @@ text if it was at or after the marker."
   "Whether `set-auto-coding-function' is called to visit a file, which
 settles text or bytes strictly, not for another read or a save.")
 
+(defvar romacs--replaced-at nil
+  "While a file name handler runs for `insert-file-contents', (BUFFER . FROM).
+BUFFER is the one to read into, and FROM is where a REPLACE by
+`romacs--insert-file-bytes' put its text there, or nil.")
+
 (defvar romacs--combined-changes nil
   "insdel.c combine_after_change_list: the deferred changes, newest first,
 each (UNCHANGED-AT-BEGINNING UNCHANGED-AT-END GROWTH) in characters.")

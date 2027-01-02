@@ -16,6 +16,7 @@
 (declare-function romacs--write-region-bytes "write_bytes.rs" (start end filename &optional append visit lockname))
 (declare-function romacs--remote-read-file "remote.rs" (filename &optional offset max-bytes))
 (declare-function romacs--insert-file-bytes "insert_file.rs" (bytes filename visit beg end replace))
+(declare-function romacs--insert-file-range "insert_file.rs" (visit beg end replace))
 (declare-function romacs--remote-write-file "remote.rs" (filename bytes &optional offset append atomic mode))
 (declare-function romacs--remote-read-dir "remote.rs" (filename &optional with-attrs id-format))
 (declare-function romacs--remote-stat "remote.rs" (filename &optional follow id-format))
@@ -57,17 +58,14 @@ error.  Any other keeps its state: it may hold edits."
 
 (defun romacs-remote--insert-file-contents (filename &optional visit beg end replace)
   "Insert remote FILENAME in the current buffer, without a local copy.
-The arguments are those of `insert-file-contents'.  The count returned is 0
-after a REPLACE, as `romacs--insert-file-bytes' asks of its callers."
+The arguments are those of `insert-file-contents'."
   (barf-if-buffer-read-only)
-  (when (and visit (or beg end))
-    (error "Attempt to visit less than an entire file"))
   (let* ((expanded (expand-file-name filename))
-         (offset (or beg 0))
-         (read (romacs-remote--read-bytes expanded offset (and end (max 0 (- end offset))) visit))
+         (range (romacs--insert-file-range visit beg end replace))
+         (read (romacs-remote--read-bytes expanded (car range) (cdr range) visit))
          (inserted (romacs--insert-file-bytes (car read) expanded visit nil nil replace)))
     (when visit (romacs-remote--set-visited expanded (nth 2 read)))
-    (list expanded (if replace 0 inserted))))
+    (list expanded inserted)))
 
 (defun romacs-remote--encode-region (start end filename append visit lockname)
   "The bytes a write of START..END (or string START) puts in FILENAME.

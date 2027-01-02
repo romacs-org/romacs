@@ -1,1 +1,1 @@
-Remote and compressed file reads hand their bytes to the new primitive romacs--insert-file-bytes, which decides, decodes and replaces as insert-file-contents does.
+Remote and compressed file reads ask romacs--insert-file-range what to read and hand the bytes to romacs--insert-file-bytes, which decides, decodes and replaces as insert-file-contents does. insert-file-contents binds romacs--replaced-at around a handler. romacs--decode-file-string and romacs--remote-read-file-text are gone.

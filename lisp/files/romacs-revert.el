@@ -30,6 +30,15 @@
 It holds the buffer's own characters: internal text, or plain bytes."
   (if enable-multibyte-characters 'auto-save-coding 'no-conversion))
 
+(defun romacs-revert--handler-needs-text-p (file-name coding)
+  "Non-nil if FILE-NAME's handler must find a text buffer to read CODING into.
+Native reads, remote files and compressed files switch the buffer themselves."
+  (when-let* ((coding)
+              ((not enable-multibyte-characters))
+              (handler (find-file-name-handler file-name 'insert-file-contents)))
+    (and (not (memq handler '(jka-compr-handler romacs-remote-file-name-handler)))
+         (not (memq (coding-system-base coding) '(no-conversion raw-text))))))
+
 (defun romacs-revert--insert (file-name visit)
   "Replace the buffer with FILE-NAME, visiting it if VISIT.  Point is kept."
   (if revert-buffer-preserve-modes
@@ -53,6 +62,8 @@ an auto-save file."
     (let ((coding-system-for-read (romacs-revert--asked-coding))
           (coding (and (local-variable-p 'buffer-file-coding-system) (list buffer-file-coding-system)))
           read)
+      (when (romacs-revert--handler-needs-text-p file-name coding-system-for-read)
+        (set-buffer-multibyte t))
       ;; The read then sets a coding system by the file alone.
       (kill-local-variable 'buffer-file-coding-system)
       (unwind-protect

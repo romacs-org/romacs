@@ -549,7 +549,7 @@ It gets the name of each, which starts as BASE."
        (with-temp-buffer
          (insert "top\nold\nend\n")
          (goto-char 2)
-         (insert-file-contents name nil nil nil t)
+         (should (= (cadr (insert-file-contents name nil nil nil t)) 3))
          (should (equal (list (point) (buffer-string)) '(2 "top\nnew\nend\n"))))
        (should (equal seen '("new" "top\nnew\nend\n")))))))
 
@@ -565,6 +565,109 @@ It gets the name of each, which starts as BASE."
     (should-not buffer-file-name)
     (should-error (romacs--insert-file-bytes "abc" "/f" t nil nil nil))
     (should (equal (buffer-string) "abc"))))
+
+(ert-deftest romacs-byte-visit-insertion-functions-find-a-settled-visit ()
+  "After a revert they see the new coding system and no modification."
+  (let ((seen (romacs-byte-visit--everywhere
+               "f.txt"
+               (lambda (name)
+                 (romacs-byte-visit--visiting
+                  name "\316\261\n" nil
+                  (lambda ()
+                    (goto-char (point-max))
+                    (insert "unsaved")
+                    (romacs-byte-visit--write name "\316\261\r\nb\r\n" 1000)
+                    (let* ((seen nil)
+                           (after-insert-file-functions
+                            (list (lambda (count)
+                                    (push (list buffer-file-coding-system (buffer-modified-p)
+                                                (buffer-substring (point) (+ (point) count)))
+                                          seen)
+                                    nil))))
+                      (revert-buffer t t)
+                      seen)))))))
+    (should (equal seen (make-list 3 '((utf-8-dos nil "b\n")))))))
+
+(ert-deftest romacs-byte-visit-nested-reads-keep-their-place ()
+  "A REPLACE read while a handler runs does not move the handler's own.
+One outside a handler, after an error in one too, runs the functions itself."
+  (let* ((seen nil) (fail nil)
+         (after-insert-file-functions
+          (list (lambda (count) (push (buffer-substring (point) (+ (point) count)) seen) nil)))
+         (handler
+          (lambda (operation &rest args)
+            (if (not (eq operation 'insert-file-contents))
+                (let ((file-name-handler-alist nil)) (apply operation args))
+              (let* ((file (car args)) (outer (equal file "/outer"))
+                     (count (romacs--insert-file-bytes (format "a\n%s\n" (substring file 1)) file nil nil nil t)))
+                (when outer
+                  (with-temp-buffer
+                    (insert "a\n-\n")
+                    (insert-file-contents "/inner" nil nil nil t)
+                    (romacs--insert-file-bytes "a\ndirect\n" "/f" nil nil nil t))
+                  (when fail (error "No more")))
+                (list file count)))))
+         (file-name-handler-alist (list (cons "\\`/\\(?:inn\\|out\\)er\\'" handler))))
+    (with-temp-buffer
+      (insert "a\n-\n")
+      (should (equal (insert-file-contents "/outer" nil nil nil t) '("/outer" 5)))
+      (should (equal (take 3 seen) '("outer" "direct" "inner")))
+      (should (= (point) (point-max)))
+      (setq seen nil fail t)
+      (erase-buffer)
+      (should-error (insert-file-contents "/outer" nil nil nil t))
+      (should (equal seen '("direct" "inner")))
+      (erase-buffer)
+      (insert "a\n-\n")
+      (should (= (romacs--insert-file-bytes "a\nafter\n" "/f" nil nil nil t) 5))
+      (should (equal (car seen) "after")))))
+
+(defun romacs-byte-visit--part (name beg end)
+  "What a read of NAME from BEG to END counts and inserts, or its error."
+  (with-temp-buffer
+    (condition-case err
+        (let ((count (cadr (insert-file-contents name nil beg end)))) (list count (buffer-string)))
+      (error (should (zerop (buffer-size))) err))))
+
+(ert-deftest romacs-byte-visit-reads-the-same-part-through-a-handler ()
+  "Compressed files too, by a program and, where there is none, by Romacs.
+No other host is asked for a part that cannot be."
+  (pcase-dolist (`(,beg ,end . ,expected)
+                 '((nil nil 1000) (0 0 0 "") (1 3 2 "12") (997 nil 3 "789") (nil 2 2 "01") (2.0 4 2 "23")
+                   (4 2 0 "") (700 703 3 "012") (998 9999 2 "89") (9999 nil 0 "") (9999 99999 0 "")
+                   (-1 nil wrong-type-argument file-offset -1) (nil -1 wrong-type-argument file-offset -1)
+                   (1.5 nil wrong-type-argument file-offset 1.5) (nil "2" wrong-type-argument file-offset "2")
+                   (a 3 wrong-type-argument file-offset a)))
+    (dolist (base '("f.txt" "f.txt.gz"))
+      (romacs-byte-visit--everywhere
+       base
+       (lambda (name)
+         (romacs-byte-visit--write name (apply #'concat (make-list 100 "0123456789")))
+         (let ((check (lambda ()
+                        (ert-info ((format "%S to %S" beg end))
+                          (let ((part (romacs-byte-visit--part name beg end)))
+                            (should (equal (if (cdr expected) part (take 1 part)) expected)))))))
+           (funcall check)
+           (let ((exec-path '("/nonexistent/"))) (funcall check))
+           (when (eq (car expected) 'wrong-type-argument)
+             (delete-file (file-local-name name))
+             (when (file-remote-p name) (romacs--remote-invalidate name))
+             (funcall check))))))))
+
+(ert-deftest romacs-byte-visit-compressed-remote-file-is-the-same ()
+  (pcase-dolist (`(,before ,after . ,expected)
+                 '(("plain\n" "a\0\351" nil "a\0\351") ("caf\351\n" "\316\261\r\nb\r\n" t "α\nb\n")))
+    (let ((seen (romacs-byte-visit--everywhere
+                 "f.txt.gz"
+                 (lambda (name)
+                   (romacs-byte-visit--visiting
+                    name before nil
+                    (lambda ()
+                      (romacs-byte-visit--write name after 1000)
+                      (revert-buffer t t)
+                      (romacs-byte-visit--seen)))))))
+      (should (equal (take 2 (caar seen)) expected))
+      (should (equal (nth 1 seen) (car seen))))))
 
 ;;;; Another session
 

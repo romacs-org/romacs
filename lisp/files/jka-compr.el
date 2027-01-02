@@ -358,16 +358,17 @@ There should be no more than seven characters after the final `/'."
 
 
 (declare-function romacs--insert-file-bytes "insert_file.rs" (bytes filename visit beg end replace))
+(declare-function romacs--insert-file-range "insert_file.rs" (visit beg end replace))
 
-(defun jka-compr--uncompress-natively (function file beg end)
+(defun jka-compr--uncompress-natively (function file offset length)
   "Insert FILE, uncompressed by FUNCTION, in the current unibyte buffer.
-BEG and END are offsets in the result, or nil."
+Keep LENGTH bytes of the result from OFFSET, or all from there if nil."
   (insert-file-contents-literally file)
   (or (funcall function (point-min) (point-max))
       (not (eq function 'zlib-decompress-region))
       (signal 'compression-error (list "Opening input file" "damaged" file)))
-  (when end (delete-region (min (point-max) (1+ end)) (point-max)))
-  (when beg (delete-region (point-min) (min (point-max) (1+ beg)))))
+  (delete-region (point-min) (min (point-max) (+ (point-min) offset)))
+  (when length (delete-region (min (point-max) (+ (point-min) length)) (point-max))))
 
 (defun jka-compr--uncompress-failed (err file)
   "Signal ERR, met while uncompressing FILE, as `insert-file-contents' would."
@@ -379,10 +380,10 @@ BEG and END are offsets in the result, or nil."
     (signal 'file-missing (list "Opening input file" (nth 2 err) file)))
    (t (signal (car err) (cdr err)))))
 
-(defun jka-compr--uncompress (info file doing beg end)
+(defun jka-compr--uncompress (info file doing offset length)
   "Insert FILE, uncompressed as INFO says, in the current unibyte buffer.
-DOING names the work in an error.  BEG and END are offsets in the result,
-or nil."
+DOING names the work in an error.  Keep LENGTH bytes of the result from
+OFFSET, or all from there if nil."
   (let ((program (jka-compr-info-uncompress-program info))
         (function (jka-compr-info-uncompress-function info))
         (arguments (jka-compr-info-uncompress-args info))
@@ -390,14 +391,15 @@ or nil."
     (condition-case err
         (cond
          ((and function (fboundp function) (not (executable-find program)))
-          (jka-compr--uncompress-natively function file beg end))
-         ((or beg end)
-          (jka-compr-partial-uncompress program doing arguments file (or beg 0) (if (and beg end) (- end beg) end)))
+          (jka-compr--uncompress-natively function file offset length))
+         ((or length (> offset 0))
+          (jka-compr-partial-uncompress program doing arguments file offset length))
          (t (jka-compr-call-process program doing file t arguments)))
       (file-error (jka-compr--uncompress-failed err file)))))
 
-(defun jka-compr--bytes (info filename beg end)
-  "The bytes of FILENAME, uncompressed as INFO says, from offset BEG to END.
+(defun jka-compr--bytes (info filename offset length)
+  "LENGTH bytes of FILENAME, uncompressed as INFO says, from OFFSET.
+All the bytes from there if LENGTH is nil.
 The current buffer is as it was, also after an error."
   (let* ((told (and jka-compr-verbose (jka-compr-info-uncompress-message info)))
          (doing (concat (jka-compr-info-uncompress-message info) " " (file-name-nondirectory filename)))
@@ -406,7 +408,7 @@ The current buffer is as it was, also after an error."
         (with-temp-buffer
           (set-buffer-multibyte nil)
           (when told (message "%s..." doing))
-          (jka-compr--uncompress info (or local-copy filename) doing beg end)
+          (jka-compr--uncompress info (or local-copy filename) doing offset length)
           (when told (message "%s...done" doing))
           (buffer-string))
       (when (and local-copy (file-exists-p local-copy))
@@ -421,20 +423,20 @@ The current buffer is as it was, also after an error."
 
 (defun jka-compr-insert-file-contents (file &optional visit beg end replace)
   "Insert FILE, uncompressed if its name says it is compressed.
-The arguments are those of `insert-file-contents'.  The count returned for a
-compressed file is 0 after a REPLACE, as `romacs--insert-file-bytes' asks."
+The arguments are those of `insert-file-contents'.  An empty buffer that
+visits nothing yet visits a compressed file that is missing, before the
+error.  Any other keeps its state: it may hold edits."
   (barf-if-buffer-read-only)
-  (and (or beg end)
-       visit
-       (error "Attempt to visit less than an entire file"))
   (let* ((filename (expand-file-name file))
          (info (jka-compr-get-compression-info filename)))
     (if (not info)
         (jka-compr-run-real-handler 'insert-file-contents (list file visit beg end replace))
-      (let* ((bytes (condition-case err
-                        (jka-compr--bytes info filename beg end)
+      (let* ((range (romacs--insert-file-range visit beg end replace))
+             (bytes (condition-case err
+                        (jka-compr--bytes info filename (car range) (cdr range))
                       (file-missing
-                       (when (and visit (zerop (buffer-size)) (not (file-exists-p filename)))
+                       (when (and visit (not buffer-file-name) (zerop (buffer-size))
+                                  (not (file-exists-p filename)))
                          (jka-compr--set-visited filename))
                        (signal (car err) (cdr err)))))
              ;; The name inside says what the file holds.
@@ -443,7 +445,7 @@ compressed file is 0 after a REPLACE, as `romacs--insert-file-bytes' asks."
         (when visit (jka-compr--set-visited filename))
         (unless (jka-compr-info-compress-program info)
           (message "You can't save this buffer because compression program is not defined"))
-        (list filename (if replace 0 size))))))
+        (list filename size)))))
 
 
 (defun jka-compr-file-local-copy (file)

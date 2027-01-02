@@ -718,14 +718,24 @@ pub(super) fn signalled(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 /// ORIG VISIT BEG END REPLACE EMPTY-UNDO HANDLER) and returned VAL; its
 /// count, when VAL is (NAME COUNT) with COUNT in range, goes on to
 /// `handled:' (fileio.c:5141), which neither records the visit's modtime
-/// nor unlocks, nor sets `last-coding-system-used'.
-pub(super) fn handled(cx: &mut Leaf<'_>, val: Value, saved: &[Value]) -> Next {
+/// nor unlocks, nor sets `last-coding-system-used'. The text is at FROM
+/// after a REPLACE that said so, else at point.
+pub(super) fn handled(cx: &mut Leaf<'_>, returned: Value, saved: &[Value]) -> Next {
+    let (val, from) = cx
+        .pair(returned)
+        .ok_or_else(|| Fault::Wrong("consp", returned))?;
     let mut r = vec![Value::NIL; REGISTERS];
     r[ORIG] = saved[0];
     r[VISIT..=REPLACE].copy_from_slice(&saved[1..5]);
     r[FLAGS] = checked_fixnum(if saved[5] == Value::NIL { 0 } else { EMPTY_UNDO })?;
     r[HANDLER] = saved[6];
     r[VAL] = val;
+    if let Some(from) = from.integer_value() {
+        let (_, begv, zv) = cx.point_extent()?;
+        let marker = cx.editor_point_marker()?;
+        r[POINT] = cx.list(&[marker]);
+        cx.goto_char_position(from.clamp(begv, zv))?;
+    }
     let shape = cx.buffer_shape()?;
     let point = cx.point()?;
     let count = cx.pair(val).and_then(|(_, tail)| cx.pair(tail)).and_then(|(n, _)| n.integer_value())

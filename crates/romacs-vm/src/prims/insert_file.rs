@@ -29,10 +29,10 @@ pub(super) fn begin(cx: &mut Leaf<'_>, visit: Value) -> std::result::Result<bool
 // BYTES. Return how many characters it inserted, after point, and set
 // `last-coding-system-used'.
 // The handler then records the visit: the file name, its time and its lock.
-// `insert-file-contents' goes on with `format-decode' and
-// `after-insert-file-functions' over the count of characters after point that
-// the handler returns. A REPLACE, which keeps point, has run them already, so
-// its handler returns 0.
+// It returns this count, and the `insert-file-contents' that called it goes on
+// with `format-decode' and `after-insert-file-functions'. A REPLACE keeps
+// point, so it leaves that caller the place of its text; without such a caller
+// it runs them itself.
 defsubr! { name = "romacs--insert-file-bytes", gnu = "romacs:files", effect = Global,
 fn insert_file_bytes(cx, bytes: Value, filename: Value, visit: Value, beg: Value, end: Value, replace: Value) -> Next {
     let empty_undo = begin(cx, visit)?;
@@ -54,6 +54,20 @@ fn insert_file_bytes(cx, bytes: Value, filename: Value, visit: Value, beg: Value
         tail: None,
     };
     insert_coding::start(cx, read)
+}}
+
+// (romacs--insert-file-range VISIT BEG END REPLACE):
+// what a file name handler is to read for these arguments of
+// `insert-file-contents', as (OFFSET . LENGTH), with LENGTH nil to the end of
+// the file. It refuses what a read of a file of this host refuses, before the
+// handler looks for the file.
+defsubr! { name = "romacs--insert-file-range", gnu = "romacs:files", effect = Reads,
+fn insert_file_range(cx, visit: Value, beg: Value, end: Value, replace: Value) {
+    let empty = cx.buffer_shape()?.empty;
+    let range = input_range(cx, [visit, beg, end, replace], empty)?;
+    let offset = cx.bigint(range.start.into());
+    let length = if end == Value::NIL { Value::NIL } else { cx.bigint((range.end - range.start).into()) };
+    Ok(cx.cons(offset, length))
 }}
 
 /// The part of BYTES in RANGE. Decoded text is refused: its bytes are gone.
@@ -87,8 +101,7 @@ pub(super) fn insert_expanded(cx: &mut Leaf<'_>, orig: Value, saved: &[Value]) -
     let operation = cx.intern("insert-file-contents");
     let f = find_file_name_handler(cx, orig, operation)?;
     if f != Value::NIL {
-        let args = vec![operation, orig, visit, beg, end, replace];
-        return Ok(Step::Call { f, args, then: insert_coding::handled, saved: vec![orig, visit, beg, end, replace, empty_undo, f] });
+        return through_handler(cx, vec![orig, visit, beg, end, replace, empty_undo, f]);
     }
     let path = cx.file_name_path(orig)?;
     let shape = cx.buffer_shape()?;
@@ -131,6 +144,34 @@ pub(super) fn insert_expanded(cx: &mut Leaf<'_>, orig: Value, saved: &[Value]) -
     let bytes = romacs_store::Piece::from_raw_chunks(chunks, false);
     let tail = auto_coding_tail(bytes.len(), meta.len(), range.start, range.end);
     insert_coding::start(cx, read(Some(bytes), metadata_modtime(&meta), 0, tail))
+}
+
+/// Call the handler at the end of SAVED (`handled`'s). Its value comes back as
+/// (VAL . FROM), where FROM is nil or where a REPLACE of this buffer by
+/// `romacs--insert-file-bytes' put its text (insert_coding_visit.rs
+/// `left_to_caller'). The binding nests with the reads, and leaves with an
+/// error or a waiting turn.
+fn through_handler(cx: &mut Leaf<'_>, saved: Vec<Value>) -> Next {
+    insert_coding::cached_closure_then(
+        cx,
+        "romacs--insert-file-contents-handler",
+        "(lambda (romacs--handler romacs--buffer &rest romacs--args)
+           (let ((romacs--replaced-at (list romacs--buffer)))
+             (cons (apply romacs--handler romacs--args)
+                   (and (eq romacs--buffer (current-buffer)) (cdr romacs--replaced-at)))))",
+        |cx, closure, saved| {
+            let operation = cx.intern("insert-file-contents");
+            let mut args = vec![saved[6], cx.current_buffer()?, operation];
+            args.extend_from_slice(&saved[..5]);
+            Ok(Step::Call {
+                f: closure,
+                args,
+                then: insert_coding::handled,
+                saved: saved.to_vec(),
+            })
+        },
+        saved,
+    )
 }
 
 fn input_range(cx: &Leaf<'_>, [visit, beg, end, replace]: [Value; 4], empty: bool)

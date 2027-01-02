@@ -261,13 +261,6 @@ fn decode_coding_string(cx, string: Value, coding: Value; optional nocopy: Value
     convert_string(cx, Operation::Decode, string, coding, nocopy, buffer)
 }}
 
-// Decode STRING as file bytes using CODING, returning the decoded text.
-// Record the selected file coding in `last-coding-system-used'.
-defsubr! { name = "romacs--decode-file-string", gnu = "romacs:files", effect = Global,
-fn romacs_decode_file_string(cx, string: Value, coding: Value) -> Next {
-    convert_string(cx, Operation::DecodeFile, string, coding, Value::NIL, Value::NIL)
-}}
-
 // Registers of a region conversion between its steps:
 //   [OPERATION, START, END, CODING, DESTINATION]
 fn convert_region(cx: &mut Leaf<'_>, operation: Operation, start: Value, end: Value, coding: Value, destination: Value) -> Next {

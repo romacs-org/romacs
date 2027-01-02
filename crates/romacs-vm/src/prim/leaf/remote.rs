@@ -169,30 +169,6 @@ impl Leaf<'_> {
         Ok(mode_on)
     }
 
-    pub(crate) fn remote_read_file_text(
-        &mut self,
-        filename: Value,
-        offset: Value,
-        max_bytes: Value,
-        try_utf8: bool,
-    ) -> Out {
-        let rp = self.parse_remote_arg(filename)?;
-        let off = offset.integer_value().and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
-        let max = if max_bytes == Value::NIL {
-            None
-        } else {
-            max_bytes.integer_value().and_then(|n| u64::try_from(n).ok())
-        };
-        let (bytes, total, msec, mnsec) = self.remote_call("Opening input file", &rp, |remote, quit| remote.read_file(&rp, off, max, quit))?;
-        let is_utf8 = try_utf8 && std::str::from_utf8(&bytes).is_ok();
-        let multibyte = is_utf8 && !bytes.is_ascii();
-        let data_v = self.make_string(bytes, multibyte);
-        let total_v = self.bigint(total.into());
-        let mtime_v = self.time_value(msec, mnsec);
-        let utf8_v = if is_utf8 { Value::TRUE } else { Value::NIL };
-        Ok(self.list(&[data_v, total_v, mtime_v, utf8_v]))
-    }
-
     pub(crate) fn remote_file_p(&mut self, filename: Value) -> Out {
         let s = self.string_text(filename)?;
         Ok(if parse_remote_path(&s).is_some() { Value::TRUE } else { Value::NIL })

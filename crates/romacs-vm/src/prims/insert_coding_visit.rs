@@ -55,9 +55,8 @@ fn unlocked(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
         cx.store_variable(lcsu, r[CODING])?;
     }
     if has(&r, SUPPLIED) {
-        // The rest is done once the handler returns (`handled`), at point.
-        // Only this read knows where a REPLACE put its text.
-        return if r[REPLACE] == Value::NIL {
+        // The rest is done once the handler returns (`handled`).
+        return if r[REPLACE] == Value::NIL || left_to_caller(cx)? {
             finish(cx, r[INSERTED], &r)
         } else {
             format(cx, r)
@@ -69,6 +68,21 @@ fn unlocked(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
         return Ok(Step::Call { f: set_coding, args, then: coding_set, saved: r });
     }
     format(cx, r)
+}
+
+/// Tell the `insert-file-contents` whose handler is reading into this buffer
+/// that a REPLACE put its text at point; false when none is.
+fn left_to_caller(cx: &mut Leaf<'_>) -> std::result::Result<bool, Fault> {
+    let call = cx.variable_or_nil("romacs--replaced-at")?;
+    let Some((buffer, _)) = cx.pair(call) else {
+        return Ok(false);
+    };
+    if buffer != cx.current_buffer()? {
+        return Ok(false);
+    }
+    let from = checked_fixnum(cx.point()?)?;
+    cx.setcdr(call, from)?;
+    Ok(true)
 }
 
 /// `RANGED_FIXNUMP` (0, INSVAL, ZV - PT), else (wrong-type-argument
