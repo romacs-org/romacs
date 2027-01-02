@@ -739,9 +739,9 @@ Each is (:id :page :label :quote :note :areas :author :version)."
   "Stop the search, and drop the marks and the selection."
   (interactive)
   (documents--discard "cancelled")
-  (documents--clear-marks))
+  (documents-clear-marks))
 
-(defun documents--clear-marks ()
+(defun documents-clear-marks ()
   "Clear the search and selection without cancelling a staged reload."
   (setq documents--seeking nil documents--marks nil documents--selection nil)
   (when documents--id (romacs-document--unselect documents--id))

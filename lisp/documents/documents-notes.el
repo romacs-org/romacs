@@ -24,7 +24,7 @@
 (declare-function documents-keep-note "documents-lifecycle" (page &rest note))
 (declare-function documents--note-saved "documents-lifecycle" (buffer identity))
 (declare-function documents--note-error "documents-lifecycle" (err text))
-(declare-function documents--clear-marks "documents-lifecycle" ())
+(declare-function documents-clear-marks "documents-lifecycle" ())
 (declare-function documents--follow "documents-lifecycle" (plist))
 (declare-function documents--paint-marks "documents-lifecycle" ())
 (declare-function documents--read-notes "documents-lifecycle" (identity))
@@ -78,7 +78,7 @@
     (documents-keep-note target :quote (plist-get selection :text) :areas (plist-get selection :rects)
                          :note (unless (string-blank-p note) note))
     (when (and (eq buffer (current-buffer)) (eq selection documents--selection))
-      (documents--clear-marks))))
+      (documents-clear-marks))))
 
 (defun documents--note-choices (notes &optional page)
   "Completion entries for NOTES, optionally restricted to PAGE."

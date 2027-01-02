@@ -483,20 +483,20 @@
               (should-error (documents-context) :type 'document-error)))
         (kill-buffer buffer)))))
 
-(ert-deftest documents-agent-view-reads-text-only-from-the-edition-it-described ()
-  (documents-tests--with-pdf file
-    (let ((buffer (find-file-noselect file)) (state (symbol-function 'romacs-agent-documents--state)))
-      (unwind-protect
-          (save-window-excursion
-            (switch-to-buffer buffer)
-            ;; SMELL(test-stub): Replace the edition after the real state call and before the text read.
-            (cl-letf (((symbol-function 'romacs-agent-documents--state)
-                       (lambda (&rest args)
-                         (prog1 (apply state args)
-                           (with-current-buffer buffer
-                             (setq documents--generation (documents--generation file nil)))))))
-              (should-error (romacs-agent-documents--view nil) :type 'document-error)))
-        (kill-buffer buffer)))))
+(ert-deftest documents-agent-clears-marks-without-cancelling-a-reload ()
+  (documents-tests--with-surfaces
+    (documents--open)
+    (documents--opened (documents-tests--ready file))
+    (documents--revert)
+    (let ((stage documents--candidate) (args (make-hash-table :test 'equal)))
+      (puthash "file" file args)
+      (setq documents--marks '((1 (1 1 2 2))))
+      (cl-letf (((symbol-function 'romacs-document--unselect) #'ignore))
+        (romacs-agent-documents--mark args)
+        (should-not documents--marks)
+        (should (and stage (eq stage documents--candidate)))
+        (documents-cancel)
+        (should-not documents--candidate)))))
 
 (ert-deftest documents-agent-never-paints-a-hit-after-a-replacement ()
   (documents-tests--with-pdf file

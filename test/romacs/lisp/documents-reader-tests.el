@@ -83,6 +83,21 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
                       (prog1 (apply query args) (documents-tests--pdf file t)))))
            (should-error (documents-query-file reader '(text 2)) :type 'document-error)))))))
 
+(ert-deftest documents-agent-view-reads-text-only-from-the-edition-it-described ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)) (state (symbol-function 'romacs-agent-documents--state)))
+      (unwind-protect
+          (save-window-excursion
+            (switch-to-buffer buffer)
+            ;; SMELL(test-stub): Replace the edition after the real state call and before the text read.
+            (cl-letf (((symbol-function 'romacs-agent-documents--state)
+                       (lambda (&rest args)
+                         (prog1 (apply state args)
+                           (with-current-buffer buffer
+                             (setq documents--generation (documents--generation file nil)))))))
+              (should-error (romacs-agent-documents--view nil) :type 'document-error)))
+        (kill-buffer buffer)))))
+
 (ert-deftest documents-agent-search-releases-each-edition-before-gc ()
   (documents-tests--with-pdf file
     (let ((args (make-hash-table :test 'equal))
