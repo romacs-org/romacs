@@ -63,9 +63,13 @@ meanwhile.")
 
 (defconst romacs-browser-settle-late-limit 20 "Lines of what came late one page keeps at most.")
 
-(defconst romacs-browser-settle-asking "The page asks the user, who answers in Romacs")
+(defconst romacs-browser-settle-asking
+  "The page asks the user, who answers in Romacs"
+  "Notice text when a browser page opens a user-facing dialog.")
 
-(defconst romacs-browser-settle-unreadable "The page did not respond. Try browser_snapshot.")
+(defconst romacs-browser-settle-unreadable
+  "The page did not respond. Try browser_snapshot."
+  "Notice text when a settled page cannot be read right away.")
 
 (defconst romacs-browser-settle-moves '("back" "forward" "reload") "Where navigation goes besides a URL.")
 

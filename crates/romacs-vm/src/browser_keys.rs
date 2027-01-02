@@ -275,9 +275,9 @@ mod tests {
         assert_eq!(dom_chr(1), dom("a", 65, None, 2));
         assert_eq!(dom_chr(SHIFT | 1), dom("A", 65, None, 10));
         assert_eq!(dom_chr(META | 'f' as i64), dom("f", 70, None, 1));
-        assert_eq!(dom_chr(CONTROL | 13), dom("Enter", 13, None, 2));
-        assert_eq!(dom_chr(META | 13), dom("Enter", 13, None, 1));
-        assert_eq!(dom_chr(CONTROL | 9), dom("Tab", 9, None, 2));
+        assert_eq!(dom_chr(CONTROL | 0x0d), dom("Enter", 13, None, 2));
+        assert_eq!(dom_chr(META | 0x0d), dom("Enter", 13, None, 1));
+        assert_eq!(dom_chr(CONTROL | 0x09), dom("Tab", 9, None, 2));
         assert_eq!(dom_sym("C-return"), dom("Enter", 13, None, 2));
         assert_eq!(dom_sym("backtab"), dom("Tab", 9, Some("\t"), 8));
         assert_eq!(dom_sym("S-tab"), dom("Tab", 9, Some("\t"), 8));
