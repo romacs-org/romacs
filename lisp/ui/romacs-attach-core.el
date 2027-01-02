@@ -163,6 +163,9 @@ else `application/octet-stream'."
 (defvar romacs-attach--consumers (make-hash-table :test 'eq)
   "NAME -> its declaration (a plist), from `romacs-attach-define-consumer'.")
 
+(defvar-local romacs-attach-glyph-function nil
+  "Optional function of ROLE returning chip glyph text for this buffer.")
+
 (defun romacs-attach-consumer (name)
   "NAME's declaration, or an error."
   (or (gethash name romacs-attach--consumers) (error "No attach consumer %S" name)))

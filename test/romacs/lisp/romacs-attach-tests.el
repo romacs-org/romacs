@@ -196,4 +196,29 @@
                          (romacs-icons-shipped-text 'warning))))
       (setopt romacs-icons-roles roles))))
 
+(ert-deftest romacs-attach-chip-preserves-legacy-role-and-agent-glyph-overrides ()
+  (require 'romacs-agent-log-attach)
+  (let ((roles romacs-icons-roles)
+        (glyphs romacs-agent-glyph-alist)
+        (romacs-icons-ascii t)
+        (item '(:id "1" :name "note.txt" :path "/tmp/note.txt" :mime "text/plain" :bytes 10)))
+    (unwind-protect
+        (progn
+          ;; Legacy `agent-attachment' role customization still applies to chips.
+          (setopt romacs-icons-roles '((agent-attachment "nf-oct-star" nil "A")))
+          (with-temp-buffer
+            (setq-local romacs-attach--tray (list :consumer 'agent-chat :plan (list (list item :kind 'path)))
+                        romacs-attach-items (list item))
+            (should (string-prefix-p "1\u00a0A\u00a0note.txt"
+                                     (substring-no-properties (romacs-attach-tray-row 80 40)))))
+          ;; `romacs-agent-glyph-alist' overrides still apply in the agent-chat consumer.
+          (setopt romacs-agent-glyph-alist (cons '(attachment . "P") (cons '(warning . "!") glyphs)))
+          (with-temp-buffer
+            (setq-local romacs-attach--tray (list :consumer 'agent-chat :plan (list (list item :refused "no")))
+                        romacs-attach-items (list item))
+            (should (string-prefix-p "1\u00a0P\u00a0note.txt\u00a0!\u00a0no"
+                                     (substring-no-properties (romacs-attach-tray-row 80 40))))))
+      (setopt romacs-icons-roles roles)
+      (setopt romacs-agent-glyph-alist glyphs))))
+
 ;;; romacs-attach-tests.el ends here

@@ -694,11 +694,17 @@ row or edits text that undo brings back has no bin; what loses work has."
       (setopt romacs-icons-roles roles))))
 
 (ert-deftest romacs-icons-shipped-text-resolves-old-role-names ()
-  "Shipped fallback text resolves renamed roles such as `agent-attachment'."
+  "Shipped fallback text and user overrides resolve renamed roles."
   (let ((roles romacs-icons-roles)
         (romacs-icons-ascii t))
     (unwind-protect
         (progn
+          (setopt romacs-icons-roles '((agent-attachment "nf-oct-star" nil "A")))
+          (should (equal (romacs-icon-text 'attachment) "A"))
+          (should (equal (romacs-icon-text 'agent-attachment) "A"))
+          (setopt romacs-icons-roles '((agent-attachment "nf-oct-star" nil "A")
+                                       (attachment "nf-oct-star" nil "B")))
+          (should (equal (romacs-icon-text 'attachment) "B"))
           (setopt romacs-icons-roles '((agent-attachment "nf-oct-star" nil nil)))
           (should (equal (romacs-icons-shipped-text 'agent-attachment)
                          (romacs-icons-shipped-text 'attachment)))

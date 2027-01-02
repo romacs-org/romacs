@@ -44,8 +44,10 @@
   "Pixels round a chip's thumbnail.")
 
 (defun romacs-attach--glyph (role)
-  "Icon text for ROLE from `romacs-icons-roles', falling back to shipped text."
-  (or (romacs-icon-text role) (romacs-icons-shipped-text role)))
+  "Icon text for ROLE from `romacs-attach-glyph-function' or icons."
+  (or (and romacs-attach-glyph-function (funcall romacs-attach-glyph-function role))
+      (romacs-icon-text role)
+      (romacs-icons-shipped-text role)))
 
 (defun romacs-attach--thumbnail (item &optional height)
   "A thumbnail of ITEM, HEIGHT pixels tall with its margin or two ems: a

@@ -218,5 +218,55 @@
           (should (string-search "after:25" (buffer-string)))
           (should-not romacs-fit--pieces-timer))))))
 
+(ert-deftest romacs-fit-pieces-visible-reentrant-cancel-and-restart ()
+  "Visible-span callbacks cancelling or restarting never resurrect a stale pass."
+  (let ((cols 80) (mode nil) (after-calls 0))
+    (with-temp-buffer
+      (let ((start (point)))
+        (insert "vis:80")
+        (put-text-property start (point) 'romacs-fit-tests-piece
+                           (lambda (pos width)
+                             (pcase mode
+                               ('stop (romacs-fit-watch-pieces nil) (+ pos 6))
+                               ('restart (setq mode nil cols 25) (romacs-fit-pieces) (+ pos 6))
+                               (_ (let ((end (next-single-property-change pos 'romacs-fit-tests-piece nil (point-max)))
+                                        (prop (get-text-property pos 'romacs-fit-tests-piece))
+                                        (replacement (format "vis:%d" width)))
+                                    (delete-region pos end)
+                                    (save-excursion
+                                      (goto-char pos)
+                                      (insert (propertize replacement 'romacs-fit-tests-piece prop)))
+                                    (+ pos (length replacement))))))))
+      (insert "\n" (make-string 200 ?\n))
+      (romacs-fit-tests--insert-piece "off" 80)
+      (save-window-excursion
+        (set-window-buffer (selected-window) (current-buffer))
+        (set-window-start (selected-window) (point-min))
+        (goto-char (point-min))
+        ;; Stopping watch from a visible fitter leaves no cursor, timer, hook or target.
+        (romacs-fit-watch-pieces 'romacs-fit-tests-piece
+                                 :width (lambda () cols)
+                                 :after (lambda () (setq after-calls (1+ after-calls))))
+        (setq mode 'stop cols 40)
+        (romacs-fit-pieces)
+        (should-not romacs-fit--pieces-spec)
+        (should-not romacs-fit--pieces-next)
+        (should-not romacs-fit--pieces-timer)
+        (should-not (romacs-fit-pieces-target))
+        (should-not (memq #'romacs-fit--pieces-before-redisplay pre-redisplay-functions))
+        (should (= after-calls 0))
+        ;; Restarting with a newer width from a visible fitter preserves the newer target.
+        (romacs-fit-watch-pieces 'romacs-fit-tests-piece
+                                 :width (lambda () cols)
+                                 :after (lambda () (setq after-calls (1+ after-calls))))
+        (setq mode 'restart cols 50)
+        (romacs-fit-pieces)
+        (should (= (romacs-fit-pieces-target) 25))
+        (should (= after-calls 1))
+        (romacs-fit-tests--drain)
+        (should (string-search "vis:25" (buffer-string)))
+        (should (string-search "off:25" (buffer-string)))
+        (should-not romacs-fit--pieces-timer)))))
+
 (provide 'romacs-fit-tests)
 ;;; romacs-fit-tests.el ends here

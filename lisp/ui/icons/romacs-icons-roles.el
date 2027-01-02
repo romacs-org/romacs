@@ -295,6 +295,23 @@ for nil and for a name Romacs Icons lacks."
     (romacs #xFE038 nil nil romacs-icons-dim))
   "The icons of `romacs-icons-roles' as Romacs has them.")
 
+(defconst romacs-icons--old-names '((vc-branch . branch) (agent-search . search) (agent-warning . warning)
+                                    (agent-attachment . attachment))
+  "Roles that became one with another: (OLD . NEW), for who still asks for OLD.")
+
+(defun romacs-icons--migrate-roles (roles)
+  "Add canonical entries for renamed roles in ROLES.
+Explicit entries for the new role name take precedence."
+  (let ((seen (make-hash-table :test 'eq :size (length roles)))
+        migrated)
+    (dolist (entry roles) (puthash (car entry) t seen))
+    (dolist (entry roles)
+      (when-let* ((new (cdr (assq (car entry) romacs-icons--old-names)))
+                  ((not (gethash new seen))))
+        (puthash new t seen)
+        (push (cons new (cdr entry)) migrated)))
+    (append roles (nreverse migrated))))
+
 (defcustom romacs-icons-roles romacs-icons-default-roles
   "Each role's icon: (NAME GLYPH TEXT ASCII [FACE]), GLYPH a glyph's Nerd
 Fonts name in Romacs Icons (`romacs-icons-insert' lists them) or a
@@ -310,12 +327,8 @@ FACE its hue (`romacs-icons-for-role').  A role left out has its default
          (setq romacs-icons-alist
                (mapcar (lambda (role) (cons (car role) (cons (romacs-icons--codepoint (nth 1 role)) (nthcdr 2 role))))
                        (if (eq roles romacs-icons-default-roles) roles
-                         (append roles romacs-icons-default-roles))))
+                         (append (romacs-icons--migrate-roles roles) romacs-icons-default-roles))))
          (run-hooks 'romacs-icons-refresh-hook)))
-
-(defconst romacs-icons--old-names '((vc-branch . branch) (agent-search . search) (agent-warning . warning)
-                                    (agent-attachment . attachment))
-  "Roles that became one with another: (OLD . NEW), for who still asks for OLD.")
 
 (defun romacs-icons--role (name)
   "The entry of role NAME in `romacs-icons-alist', or nil: that of its new

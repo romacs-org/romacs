@@ -79,6 +79,8 @@ give it others than `romacs-fit-draw' last drew its text for; with nil, no more.
   "Marker where the idle piece-refit pass resumes, or nil when finished.")
 (defvar-local romacs-fit--pieces-timer nil
   "Idle timer for the next piece-refit slice.")
+(defvar-local romacs-fit--pieces-pass 0
+  "Generation counter incremented on piece-refit start or cancel.")
 
 (defun romacs-fit-pieces-target ()
   "The last width requested for piece fitting in the current buffer, or nil."
@@ -147,6 +149,7 @@ PROPERTY defaults to the buffer's configured piece property."
 
 (defun romacs-fit-pieces-cancel ()
   "Stop this buffer's pending piece-refit pass and remove its redisplay hook."
+  (setq romacs-fit--pieces-pass (1+ romacs-fit--pieces-pass))
   (when romacs-fit--pieces-timer (cancel-timer romacs-fit--pieces-timer))
   (when romacs-fit--pieces-next (set-marker romacs-fit--pieces-next nil))
   (setq romacs-fit--pieces-timer nil romacs-fit--pieces-next nil)
@@ -202,24 +205,36 @@ PROPERTY defaults to the buffer's configured piece property."
             (with-current-buffer buffer
               (romacs-fit--pieces-schedule))))))))
 
+(defun romacs-fit--pieces-same-pass-p (buffer spec pass)
+  "Non-nil when BUFFER is live and still owns piece-refit SPEC and PASS."
+  (and (buffer-live-p buffer)
+       (eq (buffer-local-value 'romacs-fit--pieces-spec buffer) spec)
+       (eql (buffer-local-value 'romacs-fit--pieces-pass buffer) pass)))
+
 (defun romacs-fit-pieces (&rest _)
   "At a new width fit visible spans of pieces, then schedule an idle pass."
   (when (and romacs-fit--pieces-spec (romacs-fit--pieces-end))
     (let ((width (romacs-fit--pieces-width)))
       (unless (eql width romacs-fit--pieces-target)
         (romacs-fit-pieces-cancel)
-        (setq romacs-fit--pieces-target nil)
-        (dolist (window (get-buffer-window-list nil nil 'visible))
-          (romacs-fit--pieces-shown window width))
-        (let ((inhibit-quit t))
-          (save-restriction
-            (widen)
-            (setq romacs-fit--pieces-next (copy-marker (point-min) t)))
-          (add-hook 'pre-redisplay-functions #'romacs-fit--pieces-before-redisplay nil t)
-          (romacs-fit--pieces-schedule)
-          (setq romacs-fit--pieces-target width))
-        (when-let* ((after (plist-get romacs-fit--pieces-spec :after)))
-          (funcall after))))))
+        (let ((buffer (current-buffer))
+              (spec romacs-fit--pieces-spec)
+              (pass (setq romacs-fit--pieces-pass (1+ romacs-fit--pieces-pass))))
+          (setq romacs-fit--pieces-target nil)
+          (dolist (window (get-buffer-window-list nil nil 'visible))
+            (when (romacs-fit--pieces-same-pass-p buffer spec pass)
+              (romacs-fit--pieces-shown window width)))
+          (when (romacs-fit--pieces-same-pass-p buffer spec pass)
+            (with-current-buffer buffer
+              (let ((inhibit-quit t))
+                (save-restriction
+                  (widen)
+                  (setq romacs-fit--pieces-next (copy-marker (point-min) t)))
+                (add-hook 'pre-redisplay-functions #'romacs-fit--pieces-before-redisplay nil t)
+                (romacs-fit--pieces-schedule)
+                (setq romacs-fit--pieces-target width))
+              (when-let* ((after (plist-get romacs-fit--pieces-spec :after)))
+                (funcall after)))))))))
 
 (defun romacs-fit--pieces-zoom ()
   "Refit pieces after font scaling; run `:after' even if columns stayed equal."
