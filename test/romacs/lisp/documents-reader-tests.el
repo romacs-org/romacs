@@ -85,7 +85,24 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
             (should (= 1 (length (gethash "hits" (romacs-agent-documents--search args))))))
           (should-error (funcall query (plist-get answer :edition) nil '(info)) :type 'document-error)
           (when (plist-get answer :private) (push (plist-get answer :file) copies))
+          ;; A worker checking idle files can briefly hold the evicted copy.
+          (let ((evicted (nth 8 copies)) (deadline (+ (float-time) 0.5)))
+            (while (and evicted (file-exists-p evicted) (< (float-time) deadline))
+              (sleep-for 0.005)))
           (should (<= (cl-count-if #'file-exists-p copies) 8)))))))
+
+(ert-deftest documents-opening-reader-releases-an-answer-overtaken-by-reopen ()
+  (documents-tests--with-pdf file
+    (with-temp-buffer
+      (setq buffer-file-name file)
+      (documents--open)
+      (let ((reader (documents-reader nil (current-buffer)))
+            (query (symbol-function 'romacs-document-query)) answer)
+        (cl-letf (((symbol-function 'romacs-document-query)
+                   (lambda (&rest args)
+                     (prog1 (setq answer (apply query args)) (documents--open)))))
+          (should-error (documents-reader-identity reader) :type 'document-error))
+        (should-error (funcall query (plist-get answer :edition) nil '(info)) :type 'document-error)))))
 
 (ert-deftest documents-quit-as-the-snapshot-returns-releases-it ()
   (documents-tests--with-pdf file

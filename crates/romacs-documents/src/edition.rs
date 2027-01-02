@@ -80,12 +80,18 @@ impl Entry {
     /// Each worker needs its own seek position on the opened inode.
     pub(crate) fn open(&self) -> Result<mupdf::Document, Error> {
         let Some(file) = self.file.get() else { return mupdf_doc::open(&self.source) };
-        let source = crate::registry::Source { path: self.path()?, ..self.source.clone() };
-        let doc = mupdf_doc::open(&source)?;
-        // A native path obtained from the descriptor may itself have moved.
-        if source.path.metadata().ok().as_ref().map(Revision::from) != file.metadata().ok().as_ref().map(Revision::from) {
-            return Err(Error::Changed);
-        }
+        // MuPDF needs the extension for some formats. Prefer the public name
+        // while it still opens this inode, and check again across the open.
+        let held = Revision::from(&file.metadata().map_err(|_| Error::Changed)?);
+        let matches = |path: &Path| path.metadata().is_ok_and(|m| Revision::from(&m) == held);
+        let mut source = self.source.clone();
+        let doc = if matches(&source.path) && let Ok(doc) = mupdf_doc::open(&source) {
+            doc
+        } else {
+            source.path = self.path()?;
+            mupdf_doc::open(&source)?
+        };
+        if !matches(&source.path) { return Err(Error::Changed); }
         Ok(doc)
     }
 

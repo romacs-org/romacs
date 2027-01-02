@@ -111,8 +111,9 @@ on return, before binding the handle, leaves the cleanup able to see it."
             (unless (buffer-live-p view) (signal 'document-error '("The document was closed meanwhile")))
             (with-current-buffer view (documents--check generation)))
           (unless (plist-get generation :edition)
-            (documents--bind generation opened)
-            (unless body (setcar receiver nil)))
+            (let ((inhibit-quit t))
+              (documents--bind generation opened)
+              (unless body (setcar receiver nil))))
           (if body (funcall body) generation))
       (when (car receiver) (romacs-document-release (plist-get (car receiver) :edition))))))
 

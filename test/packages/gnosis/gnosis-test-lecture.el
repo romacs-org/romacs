@@ -458,12 +458,22 @@ tall portrait (200x1200)."
 (ert-deftest gnosis-lecture-digest-reads-only-the-ends ()
   (skip-unless (executable-find "truncate"))
   (let* ((directory (make-temp-file "gnosis-lecture-" t))
-         (big (expand-file-name "sparse.pdf" directory)))
+         (gnosis-dir directory)
+         (big (gnosis-test-lecture--pdf "sparse.pdf")))
     (unwind-protect
         (progn
-          (should (= 0 (call-process "truncate" nil nil nil "-s" "300M" big)))
-          (let ((start (float-time)))
-            (should (equal (documents-store-identity big) (gnosis-lecture--digest big t)))
+          ;; Keep the trailer at the end so MuPDF needn't repair a 300 MiB PDF.
+          (with-temp-buffer
+            (insert-file-contents-literally big)
+            (should (= 0 (call-process "truncate" nil nil nil "-s" "300M" big)))
+            (search-forward "startxref")
+            (write-region (match-beginning 0) (point-max) big t 'silent))
+          (let* ((start (float-time))
+                 (identity (documents-store-identity big)))
+            (documents-call-with-reader
+             big (lambda (reader)
+                   (delete-file big)
+                   (should (equal identity (gnosis-lecture--digest big reader)))))
             (should (< (- (float-time) start) 5))))
       (delete-directory directory t))))
 

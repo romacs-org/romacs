@@ -124,8 +124,16 @@ fn an_id_never_answers_from_another_edition() {
     // No worker has opened its own handle yet: it would open the later file.
     let later = String::from_utf8(pdf_bytes()).unwrap().replace("Hello World", "Later World");
     replace(&path, later.as_bytes());
-    assert!(engine.text(view.id(), 1).unwrap().contains("Hello World"));
-    assert!(render_now(&engine, job(view.id(), 1, 60, Priority::Visible)).is_ok());
+    let text = engine.text(view.id(), 1);
+    let page = render_now(&engine, job(view.id(), 1, 60, Priority::Visible));
+    // macOS may no longer have a usable path for the unlinked inode.
+    if cfg!(target_os = "macos") && text == Err(Error::Changed) {
+        assert_eq!(page, Err(Error::Changed));
+    } else {
+        let text = text.unwrap();
+        assert!(text.contains("Hello World") && !text.contains("Later World"));
+        page.unwrap();
+    }
     assert_eq!(view.identity(), identity);
     let next = engine.view(&path, None).unwrap();
     assert_ne!((next.id(), next.identity()), (view.id(), view.identity()));
@@ -244,4 +252,18 @@ fn a_new_worker_reads_the_open_file_after_chmod_and_move() {
     std::fs::write(&moved, later).unwrap();
     std::fs::File::open(&moved).unwrap().set_modified(mtime).unwrap();
     assert_eq!(engine.text(view.id(), 1), Err(Error::Changed));
+}
+
+#[test]
+fn workers_recognize_a_namespaced_fb2_by_its_extension() {
+    let (_dir, pdf, engine) = unclonable();
+    let path = pdf.with_extension("fb2");
+    std::fs::write(&path, concat!(
+        "<?xml version='1.0' encoding='utf-8'?>",
+        "<fb:FictionBook xmlns:fb='http://www.gribuser.ru/xml/fictionbook/2.0'>",
+        "<body><section><p>First chapter</p></section></body></fb:FictionBook>",
+    )).unwrap();
+    let book = engine.view(&path, None).unwrap();
+    assert!(engine.text(book.id(), 1).unwrap().contains("First chapter"));
+    render_now(&engine, job(book.id(), 1, 120, Priority::Visible)).unwrap();
 }
